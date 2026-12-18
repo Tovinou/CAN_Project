@@ -1,0 +1,2255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAN Project â€“ Vehicle Command Center</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+<style>
+  :root {
+    --bg: #0a0e17;
+    --panel: rgba(17, 24, 39, 0.85);
+    --panel-solid: #111827;
+    --border: rgba(30, 41, 59, 0.6);
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --accent: #3b82f6;
+    --accent-glow: rgba(59, 130, 246, 0.3);
+    --green: #22c55e;
+    --yellow: #eab308;
+    --red: #ef4444;
+    --orange: #f97316;
+    --purple: #a855f7;
+    --cyan: #06b6d4;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Background grid pattern */
+  body::before {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-image:
+      linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px);
+    background-size: 50px 50px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Header */
+  header {
+    background: linear-gradient(135deg, rgba(17, 24, 39, 0.95), rgba(30, 41, 59, 0.95));
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: relative;
+    z-index: 10;
+  }
+  header h1 {
+    font-size: 18px;
+    font-weight: 600;
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulse 2s infinite;
+    box-shadow: 0 0 8px var(--green);
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+  .clock {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Navigation */
+  nav {
+    display: flex;
+    gap: 4px;
+    background: var(--panel-solid);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    position: relative;
+    z-index: 10;
+  }
+  nav button {
+    background: none;
+    border: none;
+    color: var(--muted);
+    padding: 12px 20px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    border-bottom: 2px solid transparent;
+    transition: all 0.2s;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  nav button:hover { color: var(--text); background: rgba(59, 130, 246, 0.05); }
+  nav button.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    background: rgba(59, 130, 246, 0.1);
+  }
+  .tab-content { display: none; padding: 20px; position: relative; z-index: 1; }
+  .tab-content.active { display: block; }
+
+  /* Panel styling */
+  .panel {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  }
+  .panel h3 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--accent);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .panel h3::before {
+    content: '';
+    width: 3px;
+    height: 14px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  /* Grid layouts */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+  @media (max-width: 1200px) {
+    .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 768px) {
+    .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  }
+
+  /* Advanced Gauge Cards */
+  .gauge-card {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.2s, box-shadow 0.2s;
+  }
+  .gauge-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
+  }
+  .gauge-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--cyan));
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .gauge-card:hover::before { opacity: 1; }
+  .gauge-card h3 {
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 12px;
+    letter-spacing: 1px;
+  }
+  .gauge-container {
+    position: relative;
+    width: 180px;
+    height: 120px;
+    margin: 0 auto;
+  }
+  .gauge-canvas { width: 100%; height: 100%; }
+  .gauge-value {
+    font-size: 36px;
+    font-weight: 700;
+    margin: 12px 0 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .gauge-unit { font-size: 13px; color: var(--muted); }
+  .gauge-stats {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .gauge-stats span { font-variant-numeric: tabular-nums; }
+  .alert-badge {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: var(--red);
+    color: white;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    display: none;
+    animation: blink 1s infinite;
+  }
+  .alert-badge.visible { display: block; }
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  /* Sparkline Charts */
+  .sparkline-container {
+    margin-top: 12px;
+    height: 40px;
+    position: relative;
+  }
+  .sparkline-canvas { width: 100%; height: 100%; }
+
+  /* CAN Bus Monitor */
+  .can-monitor {
+    background: #000;
+    border-radius: 8px;
+    padding: 16px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 12px;
+    max-height: 400px;
+    overflow-y: auto;
+    line-height: 1.8;
+    border: 1px solid var(--border);
+  }
+  .can-frame {
+    display: flex;
+    gap: 12px;
+    padding: 2px 0;
+    border-bottom: 1px solid rgba(30, 41, 59, 0.3);
+  }
+  .can-frame:last-child { border-bottom: none; }
+  .can-time { color: var(--muted); min-width: 80px; }
+  .can-id { color: var(--accent); min-width: 100px; }
+  .can-dlc { color: var(--muted); min-width: 30px; }
+  .can-data { color: var(--green); flex: 1; }
+  .can-protocol {
+    color: var(--purple);
+    min-width: 70px;
+    font-size: 10px;
+    text-transform: uppercase;
+  }
+  .can-direction {
+    min-width: 20px;
+    font-weight: bold;
+  }
+  .can-direction.tx { color: var(--cyan); }
+  .can-direction.rx { color: var(--orange); }
+
+  /* Frame Generator */
+  .frame-generator {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .frame-generator input, .frame-generator select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 12px;
+  }
+  .frame-generator button {
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    transition: opacity 0.2s;
+  }
+  .frame-generator button:hover { opacity: 0.9; }
+
+  /* Bus Statistics */
+  .bus-stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .stat-item {
+    background: var(--bg);
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+  }
+  .stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat-label {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-top: 4px;
+  }
+
+  /* OBD-II DTC Panel */
+  .dtc-list {
+    max-height: 300px;
+    overflow-y: auto;
+  }
+  .dtc-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    transition: background 0.2s;
+  }
+  .dtc-item:hover { background: rgba(59, 130, 246, 0.05); }
+  .dtc-item:last-child { border-bottom: none; }
+  .dtc-code {
+    font-family: monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--yellow);
+  }
+  .dtc-description {
+    font-size: 12px;
+    color: var(--text);
+    flex: 1;
+    margin: 0 16px;
+  }
+  .dtc-status {
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .dtc-active { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+  .dtc-pending { background: rgba(234, 179, 8, 0.2); color: var(--yellow); }
+  .dtc-history { background: rgba(100, 116, 139, 0.2); color: var(--muted); }
+
+  /* Network Topology */
+  .topology-container {
+    position: relative;
+    height: 400px;
+    background: var(--bg);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .topology-canvas { width: 100%; height: 100%; }
+
+  /* Sensor Table */
+  .sensor-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .sensor-table th {
+    text-align: left;
+    padding: 12px;
+    border-bottom: 2px solid var(--border);
+    color: var(--muted);
+    font-weight: 500;
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+  }
+  .sensor-table td {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  .sensor-table tr:hover { background: rgba(59, 130, 246, 0.05); }
+  .sensor-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sensor-icon {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+
+  /* Progress bars */
+  .progress-bar {
+    width: 100%;
+    height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.3s;
+  }
+
+  /* System cards */
+  .system-card {
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  .system-card h3 {
+    font-size: 13px;
+    color: var(--accent);
+    margin-bottom: 16px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .system-list {
+    list-style: none;
+    padding: 0;
+  }
+  .system-list li {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .system-list li:last-child { border-bottom: none; }
+  .badge {
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .badge-ok { background: rgba(34, 197, 94, 0.2); color: var(--green); }
+  .badge-info { background: rgba(59, 130, 246, 0.2); color: var(--accent); }
+  .badge-warn { background: rgba(234, 179, 8, 0.2); color: var(--yellow); }
+  .badge-error { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+
+  /* Scrollbar styling */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="status-dot" id="statusDot"></span>Vehicle Command Center</h1>
+  <div class="header-right">
+    <div class="status-indicator">
+      <span id="vehicleStateBadge" class="badge badge-ok">IDLE</span>
+      <span id="gearBadge" class="badge" style="background: rgba(6, 182, 212, 0.2); color: var(--cyan);">N</span>
+      <span id="connectionStatus">Connected</span>
+    </div>
+    <div class="clock" id="clock"></div>
+  </div>
+</header>
+
+<nav>
+  <button class="active" onclick="showTab('dashboard', this)">Dashboard</button>
+  <button onclick="showTab('can', this)">CAN Bus Monitor</button>
+  <button onclick="showTab('chassis', this)">Chassis</button>
+  <button onclick="showTab('body', this)">Body & Climate</button>
+  <button onclick="showTab('adas', this)">ADAS & TPMS</button>
+  <button onclick="showTab('diagnostics', this)">Diagnostics</button>
+  <button onclick="showTab('network', this)">Network Topology</button>
+  <button onclick="showTab('system', this)">System</button>
+  <button onclick="showTab('charts', this)">Charts</button>
+</nav>
+
+<!-- Dashboard Tab -->
+<div id="tab-dashboard" class="tab-content active">
+  <!-- Quick Stats -->
+  <div class="grid-4" style="margin-bottom: 20px;">
+    <div class="panel" style="margin-bottom: 0;">
+      <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px;">Bus Load</div>
+      <div style="font-size: 28px; font-weight: 700; color: var(--green);" id="busLoad">23.5%</div>
+      <div class="progress-bar" style="margin-top: 8px;">
+        <div class="progress-fill" id="busLoadBar" style="width: 23.5%; background: var(--green);"></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-bottom: 0;">
+      <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px;">Frame Rate</div>
+      <div style="font-size: 28px; font-weight: 700; color: var(--accent);" id="frameRate">1,245</div>
+      <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">frames/sec</div>
+    </div>
+    <div class="panel" style="margin-bottom: 0;">
+      <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px;">Active Nodes</div>
+      <div style="font-size: 28px; font-weight: 700; color: var(--cyan);" id="activeNodes">8</div>
+      <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">of 12 configured</div>
+    </div>
+    <div class="panel" style="margin-bottom: 0;">
+      <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; margin-bottom: 8px;">DTC Count</div>
+      <div style="font-size: 28px; font-weight: 700; color: var(--yellow);" id="dtcCount">2</div>
+      <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">pending codes</div>
+    </div>
+  </div>
+
+  <!-- Main Gauges -->
+  <div class="grid-4">
+    <div class="gauge-card">
+      <h3>Speed</h3>
+      <div class="alert-badge" id="alert-speed">âš  HIGH SPEED</div>
+      <div class="gauge-container">
+        <canvas id="gauge-speed" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-speed">0</div>
+      <div class="gauge-unit">km/h</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-speed">0</span></span>
+        <span>AVG: <span id="avg-speed">0</span></span>
+        <span>MAX: <span id="max-speed">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-speed" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Engine Temp</h3>
+      <div class="alert-badge" id="alert-temp">âš  HIGH TEMP</div>
+      <div class="gauge-container">
+        <canvas id="gauge-temp" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-temp">0</div>
+      <div class="gauge-unit">Â°C</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-temp">0</span></span>
+        <span>AVG: <span id="avg-temp">0</span></span>
+        <span>MAX: <span id="max-temp">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-temp" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>RPM</h3>
+      <div class="alert-badge" id="alert-rpm">âš  REDLINE</div>
+      <div class="gauge-container">
+        <canvas id="gauge-rpm" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-rpm">0</div>
+      <div class="gauge-unit">rpm</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-rpm">0</span></span>
+        <span>AVG: <span id="avg-rpm">0</span></span>
+        <span>MAX: <span id="max-rpm">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-rpm" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Fuel Level</h3>
+      <div class="alert-badge" id="alert-fuel">âš  LOW FUEL</div>
+      <div class="gauge-container">
+        <canvas id="gauge-fuel" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-fuel">0</div>
+      <div class="gauge-unit">%</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-fuel">0</span></span>
+        <span>AVG: <span id="avg-fuel">0</span></span>
+        <span>MAX: <span id="max-fuel">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-fuel" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Battery</h3>
+      <div class="alert-badge" id="alert-battery">âš  LOW BATTERY</div>
+      <div class="gauge-container">
+        <canvas id="gauge-battery" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-battery">0</div>
+      <div class="gauge-unit">V</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-battery">0</span></span>
+        <span>AVG: <span id="avg-battery">0</span></span>
+        <span>MAX: <span id="max-battery">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-battery" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Throttle</h3>
+      <div class="gauge-container">
+        <canvas id="gauge-throttle" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-throttle">0</div>
+      <div class="gauge-unit">%</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-throttle">0</span></span>
+        <span>AVG: <span id="avg-throttle">0</span></span>
+        <span>MAX: <span id="max-throttle">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-throttle" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Oil Pressure</h3>
+      <div class="alert-badge" id="alert-oil">âš  LOW PRESSURE</div>
+      <div class="gauge-container">
+        <canvas id="gauge-oil" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-oil">0</div>
+      <div class="gauge-unit">bar</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-oil">0</span></span>
+        <span>AVG: <span id="avg-oil">0</span></span>
+        <span>MAX: <span id="max-oil">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-oil" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+    <div class="gauge-card">
+      <h3>Coolant Level</h3>
+      <div class="gauge-container">
+        <canvas id="gauge-coolant" class="gauge-canvas" width="180" height="120"></canvas>
+      </div>
+      <div class="gauge-value" id="val-coolant">0</div>
+      <div class="gauge-unit">%</div>
+      <div class="gauge-stats">
+        <span>MIN: <span id="min-coolant">0</span></span>
+        <span>AVG: <span id="avg-coolant">0</span></span>
+        <span>MAX: <span id="max-coolant">0</span></span>
+      </div>
+      <div class="sparkline-container">
+        <canvas id="spark-coolant" class="sparkline-canvas" width="180" height="40"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CAN Bus Monitor Tab -->
+<div id="tab-can" class="tab-content">
+  <div class="grid-2">
+    <div>
+      <div class="panel">
+        <h3>Live Frame Log</h3>
+        <div class="can-monitor" id="frameLog"></div>
+        <div class="frame-generator">
+          <select id="frameProtocol">
+            <option value="j1939">J1939</option>
+            <option value="canopen">CANopen</option>
+            <option value="obd2">OBD-II</option>
+          </select>
+          <input type="text" id="frameId" placeholder="ID (hex)" value="18FF50E5" style="width:120px">
+          <input type="text" id="frameData" placeholder="Data (hex bytes)" value="01F4000000000000" style="width:220px">
+          <button onclick="sendFrame()">Send Frame</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Bus Statistics</h3>
+        <div class="bus-stats">
+          <div class="stat-item">
+            <div class="stat-value" id="totalFrames">0</div>
+            <div class="stat-label">Total Frames</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="txFrames">0</div>
+            <div class="stat-label">TX Frames</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="rxFrames">0</div>
+            <div class="stat-label">RX Frames</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="errorFrames">0</div>
+            <div class="stat-label">Errors</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="panel">
+        <h3>Protocol Decoding</h3>
+        <div id="protocolDecode" style="font-size: 13px; line-height: 1.8;">
+          <div style="padding: 12px; background: var(--bg); border-radius: 6px; margin-bottom: 8px;">
+            <div style="color: var(--muted); font-size: 11px; margin-bottom: 4px;">J1939 - Engine Parameters</div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Engine Speed:</span>
+              <span style="color: var(--green); font-family: monospace;" id="decode-rpm">â€“</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Engine Oil Temp:</span>
+              <span style="color: var(--green); font-family: monospace;" id="decode-oiltemp">â€“</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Coolant Temp:</span>
+              <span style="color: var(--green); font-family: monospace;" id="decode-coolant">â€“</span>
+            </div>
+          </div>
+          <div style="padding: 12px; background: var(--bg); border-radius: 6px; margin-bottom: 8px;">
+            <div style="color: var(--muted); font-size: 11px; margin-bottom: 4px;">OBD-II - Mode 01</div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Vehicle Speed:</span>
+              <span style="color: var(--cyan); font-family: monospace;" id="decode-speed">â€“</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Throttle Position:</span>
+              <span style="color: var(--cyan); font-family: monospace;" id="decode-throttle">â€“</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Engine Load:</span>
+              <span style="color: var(--cyan); font-family: monospace;" id="decode-load">â€“</span>
+            </div>
+          </div>
+          <div style="padding: 12px; background: var(--bg); border-radius: 6px;">
+            <div style="color: var(--muted); font-size: 11px; margin-bottom: 4px;">CANopen - NMT Status</div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Node 1 (ECU):</span>
+              <span style="color: var(--green);">Operational</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Node 2 (TCU):</span>
+              <span style="color: var(--green);">Operational</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Node 3 (ABS):</span>
+              <span style="color: var(--yellow);">Pre-operational</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Chassis Tab: ABS/Brakes + Steering -->
+<div id="tab-chassis" class="tab-content">
+  <div class="grid-2" style="margin-bottom:20px;">
+    <div class="panel">
+      <h3>ABS / Brake System</h3>
+      <ul class="system-list" id="chassisBrakeList">
+        <li><span>Brake Pressure</span><span style="color:var(--cyan);font-weight:600" id="ch-brake-pressure">â€“ bar</span></li>
+        <li><span>ABS Active</span><span class="badge badge-ok" id="ch-abs-active">Inactive</span></li>
+        <li><span>Brake Pad Wear (Front)</span><span style="color:var(--cyan);font-weight:600" id="ch-brake-pad-front">â€“ %</span></li>
+        <li><span>Brake Pad Wear (Rear)</span><span style="color:var(--cyan);font-weight:600" id="ch-brake-pad-rear">â€“ %</span></li>
+        <li><span>Brake Fluid Level</span><span style="color:var(--cyan);font-weight:600" id="ch-brake-fluid">â€“ %</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Wheel Speeds</h3>
+      <ul class="system-list">
+        <li><span>Front Left</span><span style="color:var(--cyan);font-weight:600" id="ch-wheel-fl">â€“ km/h</span></li>
+        <li><span>Front Right</span><span style="color:var(--cyan);font-weight:600" id="ch-wheel-fr">â€“ km/h</span></li>
+        <li><span>Rear Left</span><span style="color:var(--cyan);font-weight:600" id="ch-wheel-rl">â€“ km/h</span></li>
+        <li><span>Rear Right</span><span style="color:var(--cyan);font-weight:600" id="ch-wheel-rr">â€“ km/h</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="panel">
+    <h3>Steering System</h3>
+    <ul class="system-list">
+      <li><span>Steering Angle</span><span style="color:var(--cyan);font-weight:600" id="ch-steering-angle">â€“ Â°</span></li>
+      <li><span>Steering Rate</span><span style="color:var(--cyan);font-weight:600" id="ch-steering-rate">â€“ deg/s</span></li>
+      <li><span>Steering Torque</span><span style="color:var(--cyan);font-weight:600" id="ch-steering-torque">â€“ Nm</span></li>
+      <li><span>EPS Status</span><span class="badge badge-ok" id="ch-eps-status">Normal</span></li>
+    </ul>
+  </div>
+</div>
+
+<!-- Body & Climate Tab -->
+<div id="tab-body" class="tab-content">
+  <div class="grid-2" style="margin-bottom:20px;">
+    <div class="panel">
+      <h3>Doors & Security</h3>
+      <ul class="system-list">
+        <li><span>Door Front Left</span><span class="badge badge-ok" id="bd-door-fl">Closed</span></li>
+        <li><span>Door Front Right</span><span class="badge badge-ok" id="bd-door-fr">Closed</span></li>
+        <li><span>Door Rear Left</span><span class="badge badge-ok" id="bd-door-rl">Closed</span></li>
+        <li><span>Door Rear Right</span><span class="badge badge-ok" id="bd-door-rr">Closed</span></li>
+        <li><span>Hood</span><span class="badge badge-ok" id="bd-hood">Closed</span></li>
+        <li><span>Trunk</span><span class="badge badge-ok" id="bd-trunk">Closed</span></li>
+        <li><span>Vehicle Locked</span><span class="badge badge-ok" id="bd-locked">Unlocked</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Safety & Lights</h3>
+      <ul class="system-list">
+        <li><span>Seatbelt Driver</span><span class="badge badge-ok" id="bd-seatbelt-d">Buckled</span></li>
+        <li><span>Seatbelt Passenger</span><span class="badge badge-ok" id="bd-seatbelt-p">Buckled</span></li>
+        <li><span>Hazard Lights</span><span class="badge badge-ok" id="bd-hazard">Off</span></li>
+        <li><span>Headlights</span><span style="color:var(--cyan);font-weight:600" id="bd-headlights">â€“</span></li>
+        <li><span>Wipers</span><span style="color:var(--cyan);font-weight:600" id="bd-wipers">â€“</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="panel">
+    <h3>Climate Control</h3>
+    <ul class="system-list">
+      <li><span>Cabin Temperature</span><span style="color:var(--cyan);font-weight:600" id="bd-cabin-temp">â€“ Â°C</span></li>
+      <li><span>Target Temperature</span><span style="color:var(--cyan);font-weight:600" id="bd-target-temp">â€“ Â°C</span></li>
+      <li><span>AC Compressor</span><span class="badge badge-ok" id="bd-ac-compressor">Off</span></li>
+      <li><span>AC Pressure</span><span style="color:var(--cyan);font-weight:600" id="bd-ac-pressure">â€“ bar</span></li>
+      <li><span>Fan Speed</span><span style="color:var(--cyan);font-weight:600" id="bd-fan-speed">â€“</span></li>
+      <li><span>Defrost</span><span class="badge badge-ok" id="bd-defrost">Off</span></li>
+      <li><span>Recirculation</span><span class="badge badge-ok" id="bd-recirc">Off</span></li>
+      <li><span>Vent Mode</span><span style="color:var(--cyan);font-weight:600" id="bd-vent-mode">â€“</span></li>
+    </ul>
+  </div>
+</div>
+
+<!-- ADAS & TPMS Tab -->
+<div id="tab-adas" class="tab-content">
+  <div class="grid-2" style="margin-bottom:20px;">
+    <div class="panel">
+      <h3>Forward Collision & Cruise</h3>
+      <ul class="system-list">
+        <li><span>Vehicle Ahead</span><span class="badge badge-ok" id="ad-vehicle-ahead">None</span></li>
+        <li><span>Distance to Vehicle</span><span style="color:var(--cyan);font-weight:600" id="ad-distance">â€“ m</span></li>
+        <li><span>Collision Warning</span><span class="badge badge-ok" id="ad-collision-warn">Clear</span></li>
+        <li><span>Time to Collision</span><span style="color:var(--cyan);font-weight:600" id="ad-collision-time">â€“ s</span></li>
+        <li><span>Adaptive Cruise</span><span class="badge badge-ok" id="ad-cruise-active">Off</span></li>
+        <li><span>Set Speed</span><span style="color:var(--cyan);font-weight:600" id="ad-cruise-speed">â€“ km/h</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Lane & Blind Spot</h3>
+      <ul class="system-list">
+        <li><span>Lane Position</span><span style="color:var(--cyan);font-weight:600" id="ad-lane-pos">â€“</span></li>
+        <li><span>Lane Departure</span><span class="badge badge-ok" id="ad-lane-depart">Clear</span></li>
+        <li><span>Blind Spot Left</span><span class="badge badge-ok" id="ad-blind-left">Clear</span></li>
+        <li><span>Blind Spot Right</span><span class="badge badge-ok" id="ad-blind-right">Clear</span></li>
+        <li><span>ADAS Status</span><span class="badge badge-ok" id="ad-status">Normal</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="panel">
+    <h3>Tire Pressure Monitoring (TPMS)</h3>
+    <ul class="system-list">
+      <li><span>Tire FL Pressure</span><span style="color:var(--cyan);font-weight:600" id="tp-pressure-fl">â€“ kPa</span></li>
+      <li><span>Tire FR Pressure</span><span style="color:var(--cyan);font-weight:600" id="tp-pressure-fr">â€“ kPa</span></li>
+      <li><span>Tire RL Pressure</span><span style="color:var(--cyan);font-weight:600" id="tp-pressure-rl">â€“ kPa</span></li>
+      <li><span>Tire RR Pressure</span><span style="color:var(--cyan);font-weight:600" id="tp-pressure-rr">â€“ kPa</span></li>
+      <li><span>Tire FL Temperature</span><span style="color:var(--cyan);font-weight:600" id="tp-temp-fl">â€“ Â°C</span></li>
+      <li><span>Tire FR Temperature</span><span style="color:var(--cyan);font-weight:600" id="tp-temp-fr">â€“ Â°C</span></li>
+      <li><span>Tire RL Temperature</span><span style="color:var(--cyan);font-weight:600" id="tp-temp-rl">â€“ Â°C</span></li>
+      <li><span>Tire RR Temperature</span><span style="color:var(--cyan);font-weight:600" id="tp-temp-rr">â€“ Â°C</span></li>
+    </ul>
+  </div>
+</div>
+
+<!-- Diagnostics Tab -->
+<div id="tab-diagnostics" class="tab-content">
+  <div class="grid-2">
+    <div>
+      <div class="panel">
+        <h3>Diagnostic Trouble Codes</h3>
+        <div class="dtc-list" id="dtcList">
+          <div class="dtc-item">
+            <span class="dtc-code">P0171</span>
+            <span class="dtc-description">System Too Lean (Bank 1)</span>
+            <span class="dtc-status dtc-pending">Pending</span>
+          </div>
+          <div class="dtc-item">
+            <span class="dtc-code">P0300</span>
+            <span class="dtc-description">Random/Multiple Cylinder Misfire Detected</span>
+            <span class="dtc-status dtc-active">Active</span>
+          </div>
+          <div class="dtc-item">
+            <span class="dtc-code">P0420</span>
+            <span class="dtc-description">Catalyst System Efficiency Below Threshold</span>
+            <span class="dtc-status dtc-history">History</span>
+          </div>
+          <div class="dtc-item">
+            <span class="dtc-code">U0100</span>
+            <span class="dtc-description">Lost Communication with ECM/PCM</span>
+            <span class="dtc-status dtc-pending">Pending</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="panel">
+        <h3>Sensor Data Table</h3>
+        <table class="sensor-table">
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th>Value</th>
+              <th>Unit</th>
+              <th>Status</th>
+              <th>Range</th>
+            </tr>
+          </thead>
+          <tbody id="sensorTableBody">
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--accent);"></span>Speed</div></td>
+              <td id="table-speed">â€“</td>
+              <td>km/h</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-speed-bar" style="width: 0%; background: var(--accent);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--orange);"></span>Engine Temp</div></td>
+              <td id="table-temp">â€“</td>
+              <td>Â°C</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-temp-bar" style="width: 0%; background: var(--orange);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--green);"></span>RPM</div></td>
+              <td id="table-rpm">â€“</td>
+              <td>rpm</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-rpm-bar" style="width: 0%; background: var(--green);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--yellow);"></span>Fuel Level</div></td>
+              <td id="table-fuel">â€“</td>
+              <td>%</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-fuel-bar" style="width: 0%; background: var(--yellow);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--purple);"></span>Battery</div></td>
+              <td id="table-battery">â€“</td>
+              <td>V</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-battery-bar" style="width: 0%; background: var(--purple);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--cyan);"></span>Throttle</div></td>
+              <td id="table-throttle">â€“</td>
+              <td>%</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-throttle-bar" style="width: 0%; background: var(--cyan);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--red);"></span>Oil Pressure</div></td>
+              <td id="table-oil">â€“</td>
+              <td>bar</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-oil-bar" style="width: 0%; background: var(--red);"></div>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="sensor-name"><span class="sensor-icon" style="background: var(--blue);"></span>Coolant Level</div></td>
+              <td id="table-coolant">â€“</td>
+              <td>%</td>
+              <td><span class="badge badge-ok">Normal</span></td>
+              <td>
+                <div class="progress-bar">
+                  <div class="progress-fill" id="table-coolant-bar" style="width: 0%; background: var(--blue);"></div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Network Topology Tab -->
+<div id="tab-network" class="tab-content">
+  <div class="panel">
+    <h3>Vehicle Network Topology</h3>
+    <div class="topology-container">
+      <canvas id="topologyCanvas" class="topology-canvas"></canvas>
+    </div>
+  </div>
+  <div class="grid-3">
+    <div class="panel">
+      <h3>Powertrain CAN</h3>
+      <ul class="system-list">
+        <li><span>ECU (Engine Control)</span><span class="badge badge-ok">Online</span></li>
+        <li><span>TCU (Transmission)</span><span class="badge badge-ok">Online</span></li>
+        <li><span>PCM (Powertrain)</span><span class="badge badge-ok">Online</span></li>
+        <li><span>ABS Module</span><span class="badge badge-warn">Warning</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Chassis CAN</h3>
+      <ul class="system-list">
+        <li><span>Steering ECU</span><span class="badge badge-ok">Online</span></li>
+        <li><span>Suspension Control</span><span class="badge badge-ok">Online</span></li>
+        <li><span>Brake System</span><span class="badge badge-ok">Online</span></li>
+        <li><span>Airbag Module</span><span class="badge badge-ok">Online</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Body CAN</h3>
+      <ul class="system-list">
+        <li><span>Door Modules</span><span class="badge badge-ok">Online</span></li>
+        <li><span>Climate Control</span><span class="badge badge-ok">Online</span></li>
+        <li><span>Infotainment</span><span class="badge badge-info">Standby</span></li>
+        <li><span>Lighting Control</span><span class="badge badge-ok">Online</span></li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- System Tab -->
+<div id="tab-system" class="tab-content">
+  <div class="grid-3">
+    <div class="system-card">
+      <h3>Protocol Stack</h3>
+      <ul class="system-list">
+        <li><span>J1939</span><span class="badge badge-ok">Active</span></li>
+        <li><span>CANopen</span><span class="badge badge-ok">Active</span></li>
+        <li><span>Transport (UART/CAN/Modbus)</span><span class="badge badge-ok">Active</span></li>
+        <li><span>OPC UA Server</span><span class="badge badge-info" id="opcuaStatus">Checkingâ€¦</span></li>
+        <li><span>OBD-II</span><span class="badge badge-ok">Active</span></li>
+      </ul>
+    </div>
+    <div class="system-card">
+      <h3>API Health</h3>
+      <ul class="system-list">
+        <li><span>Sensor API</span><span class="badge badge-info" id="apiStatus">Checkingâ€¦</span></li>
+        <li><span>Endpoint</span><span style="font-size:12px;color:var(--muted)">http://127.0.0.1:8080</span></li>
+        <li><span>Last Update</span><span style="font-size:12px;color:var(--muted)" id="lastUpdate">â€“</span></li>
+        <li><span>Latency</span><span style="font-size:12px;color:var(--muted)" id="latency">â€“</span></li>
+      </ul>
+    </div>
+    <div class="system-card">
+      <h3>Tool Reference</h3>
+      <ul class="system-list">
+        <li><span>Virtual CAN</span><span class="badge badge-info">vcan</span></li>
+        <li><span>CAN Utils</span><span class="badge badge-info">cansend/candump</span></li>
+        <li><span>CANdevStudio</span><span class="badge badge-warn">Optional</span></li>
+        <li><span>Redis Streams</span><span class="badge badge-warn">Optional</span></li>
+        <li><span>PCAN-Explorer</span><span class="badge badge-warn">Optional</span></li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Tab -->
+<div id="tab-charts" class="tab-content">
+  <div style="margin-bottom:16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <div style="display:flex;gap:8px;align-items:center">
+      <span style="font-size:13px;color:var(--muted)">Time Range:</span>
+      <button class="chart-range-btn active" onclick="setChartRange(10,this)">10s</button>
+      <button class="chart-range-btn" onclick="setChartRange(60,this)">60s</button>
+      <button class="chart-range-btn" onclick="setChartRange(300,this)">5min</button>
+      <button class="chart-range-btn" onclick="setChartRange(0,this)">All</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span style="font-size:13px;color:var(--muted)">Sensors:</span>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" checked onchange="toggleChartSensor('speed',this.checked)"> Speed
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" checked onchange="toggleChartSensor('rpm',this.checked)"> RPM
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" checked onchange="toggleChartSensor('engine_temp',this.checked)"> Temp
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" checked onchange="toggleChartSensor('throttle',this.checked)"> Throttle
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" onchange="toggleChartSensor('fuel_level',this.checked)"> Fuel
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" onchange="toggleChartSensor('battery_voltage',this.checked)"> Battery
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" onchange="toggleChartSensor('oil_temp',this.checked)"> Oil Temp
+      </label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" onchange="toggleChartSensor('maf',this.checked)"> MAF
+      </label>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+      <span id="wsStatus" style="font-size:12px;color:var(--muted)">WebSocket: Connectingâ€¦</span>
+      <button onclick="resetChartZoom()" style="font-size:12px;padding:4px 12px;background:var(--accent);color:#fff;border:none;border-radius:4px;cursor:pointer">Reset Zoom</button>
+    </div>
+  </div>
+  <div class="panel" style="padding:16px;position:relative">
+    <canvas id="mainChart" height="120"></canvas>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Tab navigation
+// ---------------------------------------------------------------------------
+function showTab(name, button) {
+  const selectedTab = document.getElementById('tab-' + name);
+  if (!selectedTab || !button) return;
+
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
+  selectedTab.classList.add('active');
+  button.classList.add('active');
+
+  // Draw topology when switching to network tab
+  if (name === 'network') {
+    setTimeout(drawTopology, 100);
+  }
+  // Initialize chart when switching to charts tab
+  if (name === 'charts') {
+    initChart();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Advanced Gauge drawing with tick marks and color zones
+// ---------------------------------------------------------------------------
+function drawGauge(canvasId, value, min, max, color) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2, cy = h - 15;
+  const radius = Math.min(w, h) - 20;
+  const startAngle = Math.PI;
+  const endAngle = 2 * Math.PI;
+  const range = max - min;
+  const norm = Math.max(0, Math.min(1, (value - min) / range));
+  const valueAngle = startAngle + norm * (endAngle - startAngle);
+
+  // Background arc with gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, w, 0);
+  bgGrad.addColorStop(0, '#1e293b');
+  bgGrad.addColorStop(1, '#334155');
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, startAngle, endAngle);
+  ctx.strokeStyle = bgGrad;
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Tick marks
+  for (let i = 0; i <= 10; i++) {
+    const angle = startAngle + (i / 10) * (endAngle - startAngle);
+    const innerR = radius - 15;
+    const outerR = radius - 8;
+    const x1 = cx + innerR * Math.cos(angle);
+    const y1 = cy + innerR * Math.sin(angle);
+    const x2 = cx + outerR * Math.cos(angle);
+    const y2 = cy + outerR * Math.sin(angle);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Value arc with glow
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, startAngle, valueAngle);
+  const valueGrad = ctx.createLinearGradient(0, 0, w, 0);
+  valueGrad.addColorStop(0, color);
+  valueGrad.addColorStop(1, adjustColor(color, 30));
+  ctx.strokeStyle = valueGrad;
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Needle
+  const needleLength = radius - 20;
+  const nx = cx + needleLength * Math.cos(valueAngle);
+  const ny = cy + needleLength * Math.sin(valueAngle);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(nx, ny);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Center dot
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4, 0, 2 * Math.PI);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+
+function adjustColor(color, amount) {
+  const hex = color.replace('#', '');
+  const r = Math.min(255, parseInt(hex.substr(0, 2), 16) + amount);
+  const g = Math.min(255, parseInt(hex.substr(2, 2), 16) + amount);
+  const b = Math.min(255, parseInt(hex.substr(4, 2), 16) + amount);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function gaugeColor(value, warn, crit) {
+  if (value >= crit) return '#ef4444';
+  if (value >= warn) return '#eab308';
+  return '#22c55e';
+}
+
+// ---------------------------------------------------------------------------
+// Sparkline charts
+// ---------------------------------------------------------------------------
+const sparkData = {
+  speed: [], temp: [], rpm: [], fuel: [],
+  battery: [], throttle: [], oil: [], coolant: []
+};
+const SPARK_MAX = 60;
+
+function addSparkData(key, value) {
+  sparkData[key].push(value);
+  if (sparkData[key].length > SPARK_MAX) {
+    sparkData[key].shift();
+  }
+}
+
+function drawSparkline(canvasId, data, color) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || data.length < 2) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const range = max - min || 1;
+
+  // Fill area
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  data.forEach((val, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((val - min) / range) * (h - 4) - 2;
+    ctx.lineTo(x, y);
+  });
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, color + '40');
+  grad.addColorStop(1, color + '05');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Line
+  ctx.beginPath();
+  data.forEach((val, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((val - min) / range) * (h - 4) - 2;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // End dot
+  const lastX = w;
+  const lastY = h - ((data[data.length - 1] - min) / range) * (h - 4) - 2;
+  ctx.beginPath();
+  ctx.arc(lastX, lastY, 3, 0, 2 * Math.PI);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+// ---------------------------------------------------------------------------
+// Statistics tracking
+// ---------------------------------------------------------------------------
+const stats = {
+  speed: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  temp: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  rpm: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  fuel: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  battery: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  throttle: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  oil: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
+  coolant: { min: Infinity, max: -Infinity, sum: 0, count: 0 }
+};
+
+function updateStats(key, value) {
+  const s = stats[key];
+  s.min = Math.min(s.min, value);
+  s.max = Math.max(s.max, value);
+  s.sum += value;
+  s.count++;
+}
+
+function formatStats(key) {
+  const s = stats[key];
+  if (s.count === 0) return { min: 'â€“', avg: 'â€“', max: 'â€“' };
+  return {
+    min: s.min === Infinity ? 'â€“' : s.min.toFixed(1),
+    avg: (s.sum / s.count).toFixed(1),
+    max: s.max === -Infinity ? 'â€“' : s.max.toFixed(1)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sensor data fetching
+// ---------------------------------------------------------------------------
+const API_URL = 'http://127.0.0.1:8080/api/sensors';
+let sensorData = null;
+let fetchStartTime = 0;
+
+async function fetchSensors() {
+  fetchStartTime = performance.now();
+  try {
+    const resp = await fetch(API_URL);
+    if (!resp.ok) throw new Error(resp.status);
+    const json = await resp.json();
+    const latency = (performance.now() - fetchStartTime).toFixed(0);
+
+    // New API returns sensors as array [{id, value, unit, pid, ...}]
+    // Convert to object format {speed: {value, unit, pid, ...}, ...} for dashboard compatibility
+    if (Array.isArray(json.sensors)) {
+      const sensorObj = {};
+      for (const s of json.sensors) {
+        sensorObj[s.id] = { value: s.value, unit: s.unit, pid: s.pid, raw_bytes: s.raw_bytes, can_frame: s.can_frame };
+      }
+      sensorData = sensorObj;
+    } else {
+      sensorData = json.sensors;
+    }
+
+    // Store vehicle state info
+    window.vehicleState = json.vehicle_state || 'unknown';
+    window.gear = json.gear || 1;
+    window.engineRunTime = json.engine_run_time || 0;
+    window.dtcCount = json.dtc_count || 0;
+
+    updateDashboard(sensorData);
+    document.getElementById('apiStatus').textContent = 'Online';
+    document.getElementById('apiStatus').className = 'badge badge-ok';
+    document.getElementById('statusDot').style.background = '#22c55e';
+    document.getElementById('connectionStatus').textContent = 'Connected';
+    checkOpcUaStatus();
+    document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+    document.getElementById('latency').textContent = latency + ' ms';
+
+    // Update vehicle state badge
+    const stateBadge = document.getElementById('vehicleStateBadge');
+    const state = (window.vehicleState || 'unknown').toUpperCase();
+    stateBadge.textContent = state;
+    if (['PARKED', 'STOPPED', 'IDLING'].includes(state)) {
+      stateBadge.className = 'badge badge-ok';
+    } else if (['ACCELERATING', 'CRUISING'].includes(state)) {
+      stateBadge.className = 'badge badge-info';
+    } else if (['BRAKING', 'DECELERATING'].includes(state)) {
+      stateBadge.className = 'badge badge-warn';
+    }
+
+    // Update gear badge
+    const gearBadge = document.getElementById('gearBadge');
+    const gear = window.gear || 1;
+    gearBadge.textContent = gear === 0 ? 'R' : gear.toString();
+
+    // Update DTC count
+    const dtcCountEl = document.getElementById('dtcCount');
+    if (dtcCountEl) {
+      dtcCountEl.textContent = window.dtcCount || 0;
+    }
+  } catch (e) {
+    document.getElementById('apiStatus').textContent = 'Offline';
+    document.getElementById('apiStatus').className = 'badge badge-warn';
+    document.getElementById('statusDot').style.background = '#ef4444';
+    document.getElementById('connectionStatus').textContent = 'Disconnected';
+  }
+}
+
+async function checkOpcUaStatus() {
+  const el = document.getElementById('opcuaStatus');
+  if (!el) return;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    const resp = await fetch('/api/opcua/status', { signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    if (data.running) {
+      el.textContent = 'Active';
+      el.className = 'badge badge-ok';
+    } else {
+      el.textContent = 'Stopped';
+      el.className = 'badge badge-warn';
+    }
+  } catch (e) {
+    // Only show Offline if API itself is unreachable (not just OPC UA server down)
+    try {
+      const controller2 = new AbortController();
+      const timeoutId2 = setTimeout(() => controller2.abort(), 2000);
+      const health = await fetch('/api/health', { signal: controller2.signal });
+      clearTimeout(timeoutId2);
+      if (health.ok) {
+        // API is up but OPC UA check failed â€” server likely stopped
+        el.textContent = 'Stopped';
+        el.className = 'badge badge-warn';
+      } else {
+        el.textContent = 'Offline';
+        el.className = 'badge badge-warn';
+      }
+    } catch (e2) {
+      el.textContent = 'Offline';
+      el.className = 'badge badge-warn';
+    }
+  }
+}
+
+function updateDashboard(s) {
+  if (!s) return;
+
+  const speed = s.speed?.value ?? 0;
+  const temp = s.engine_temp?.value ?? 0;
+  const rpm = s.rpm?.value ?? 0;
+  const fuel = s.fuel_level?.value ?? 0;
+  const battery = s.battery_voltage?.value ?? 0;
+  const throttle = s.throttle?.value ?? 0;
+  const oil = s.oil_pressure?.value ?? 0;
+  const coolant = s.coolant_level?.value ?? 95.0;  // Default if not available
+  const oilTemp = s.oil_temp?.value ?? 0;
+  const maf = s.maf?.value ?? 0;
+  const map = s.map?.value ?? 0;
+  const engineLoad = s.engine_load?.value ?? 0;
+  const fuelRate = s.fuel_rate?.value ?? 0;
+  const timingAdvance = s.timing_advance?.value ?? 0;
+  const intakeAirTemp = s.intake_air_temp?.value ?? 0;
+  const ambientTemp = s.ambient_temp?.value ?? 0;
+  const fuelTrimST = s.fuel_trim_st?.value ?? 0;
+  const fuelTrimLT = s.fuel_trim_lt?.value ?? 0;
+  const runTime = s.run_time?.value ?? 0;
+  const odometer = s.odometer?.value ?? 0;
+
+  // Update stats
+  updateStats('speed', speed);
+  updateStats('temp', temp);
+  updateStats('rpm', rpm);
+  updateStats('fuel', fuel);
+  updateStats('battery', battery);
+  updateStats('throttle', throttle);
+  updateStats('oil', oil);
+  updateStats('coolant', coolant);
+
+  // Add sparkline data
+  addSparkData('speed', speed);
+  addSparkData('temp', temp);
+  addSparkData('rpm', rpm);
+  addSparkData('fuel', fuel);
+  addSparkData('battery', battery);
+  addSparkData('throttle', throttle);
+  addSparkData('oil', oil);
+  addSparkData('coolant', coolant);
+
+  // Values
+  document.getElementById('val-speed').textContent = speed;
+  document.getElementById('val-temp').textContent = temp;
+  document.getElementById('val-rpm').textContent = Math.round(rpm);
+  document.getElementById('val-fuel').textContent = fuel;
+  document.getElementById('val-battery').textContent = battery;
+  document.getElementById('val-throttle').textContent = throttle;
+  document.getElementById('val-oil').textContent = oil;
+  document.getElementById('val-coolant').textContent = coolant;
+
+  // Stats
+  ['speed', 'temp', 'rpm', 'fuel', 'battery', 'throttle', 'oil', 'coolant'].forEach(key => {
+    const st = formatStats(key);
+    document.getElementById(`min-${key}`).textContent = st.min;
+    document.getElementById(`avg-${key}`).textContent = st.avg;
+    document.getElementById(`max-${key}`).textContent = st.max;
+  });
+
+  // Gauges
+  drawGauge('gauge-speed', speed, 0, 200, gaugeColor(speed, 120, 160));
+  drawGauge('gauge-temp', temp, 50, 130, gaugeColor(temp, 100, 110));
+  drawGauge('gauge-rpm', rpm, 0, 6000, gaugeColor(rpm, 4000, 5500));
+  drawGauge('gauge-fuel', fuel, 0, 100, gaugeColor(fuel, 30, 10));
+  drawGauge('gauge-battery', battery, 10, 15, gaugeColor(battery, 12.5, 11.5));
+  drawGauge('gauge-throttle', throttle, 0, 100, '#3b82f6');
+  drawGauge('gauge-oil', oil, 0, 6, gaugeColor(oil, 2, 1.5));
+  drawGauge('gauge-coolant', coolant, 80, 100, '#06b6d4');
+
+  // Sparklines
+  drawSparkline('spark-speed', sparkData.speed, gaugeColor(speed, 120, 160));
+  drawSparkline('spark-temp', sparkData.temp, gaugeColor(temp, 100, 110));
+  drawSparkline('spark-rpm', sparkData.rpm, gaugeColor(rpm, 4000, 5500));
+  drawSparkline('spark-fuel', sparkData.fuel, gaugeColor(fuel, 30, 10));
+  drawSparkline('spark-battery', sparkData.battery, gaugeColor(battery, 12.5, 11.5));
+  drawSparkline('spark-throttle', sparkData.throttle, '#3b82f6');
+  drawSparkline('spark-oil', sparkData.oil, gaugeColor(oil, 2, 1.5));
+  drawSparkline('spark-coolant', sparkData.coolant, '#06b6d4');
+
+  // Alerts
+  document.getElementById('alert-speed').classList.toggle('visible', speed > 160);
+  document.getElementById('alert-temp').classList.toggle('visible', temp > 110);
+  document.getElementById('alert-rpm').classList.toggle('visible', rpm > 5500);
+  document.getElementById('alert-fuel').classList.toggle('visible', fuel < 10);
+  document.getElementById('alert-battery').classList.toggle('visible', battery < 11.5);
+  document.getElementById('alert-oil').classList.toggle('visible', oil < 1.5);
+
+  // Sensor table
+  document.getElementById('table-speed').textContent = speed;
+  document.getElementById('table-temp').textContent = temp;
+  document.getElementById('table-rpm').textContent = Math.round(rpm);
+  document.getElementById('table-fuel').textContent = fuel;
+  document.getElementById('table-battery').textContent = battery;
+  document.getElementById('table-throttle').textContent = throttle;
+  document.getElementById('table-oil').textContent = oil;
+  document.getElementById('table-coolant').textContent = coolant;
+
+  // Progress bars
+  document.getElementById('table-speed-bar').style.width = (speed / 200 * 100) + '%';
+  document.getElementById('table-temp-bar').style.width = ((temp - 50) / 80 * 100) + '%';
+  document.getElementById('table-rpm-bar').style.width = (rpm / 6000 * 100) + '%';
+  document.getElementById('table-fuel-bar').style.width = fuel + '%';
+  document.getElementById('table-battery-bar').style.width = ((battery - 10) / 5 * 100) + '%';
+  document.getElementById('table-throttle-bar').style.width = throttle + '%';
+  document.getElementById('table-oil-bar').style.width = (oil / 6 * 100) + '%';
+  document.getElementById('table-coolant-bar').style.width = ((coolant - 80) / 20 * 100) + '%';
+
+  // Protocol decoding â€” real OBD-II PID values
+  document.getElementById('decode-rpm').textContent = Math.round(rpm) + ' rpm';
+  document.getElementById('decode-oiltemp').textContent = oilTemp.toFixed(1) + ' Â°C';
+  document.getElementById('decode-coolant').textContent = temp.toFixed(1) + ' Â°C';
+  document.getElementById('decode-speed').textContent = speed.toFixed(1) + ' km/h';
+  document.getElementById('decode-throttle').textContent = throttle.toFixed(1) + ' %';
+  document.getElementById('decode-load').textContent = engineLoad.toFixed(1) + ' %';
+
+  // Simulate bus stats
+  const busLoad = 15 + (speed / 200) * 30 + Math.random() * 5;
+  document.getElementById('busLoad').textContent = busLoad.toFixed(1) + '%';
+  document.getElementById('busLoadBar').style.width = busLoad + '%';
+  document.getElementById('busLoadBar').style.background = busLoad > 70 ? 'var(--red)' : busLoad > 50 ? 'var(--yellow)' : 'var(--green)';
+
+  const frameRate = 800 + Math.round((speed / 200) * 1000 + Math.random() * 200);
+  document.getElementById('frameRate').textContent = frameRate.toLocaleString();
+}
+
+// ---------------------------------------------------------------------------
+// CAN frame log
+// ---------------------------------------------------------------------------
+let totalFrames = 0, txFrames = 0, rxFrames = 0, errorFrames = 0;
+
+function addFrameLog(id, data, protocol = 'J1939', direction = 'RX') {
+  const log = document.getElementById('frameLog');
+  const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '.' +
+               String(new Date().getMilliseconds()).padStart(3, '0');
+  const dlc = Math.floor(data.length / 2);
+  const formattedData = data.match(/.{1,2}/g)?.join(' ') || data;
+
+  const line = document.createElement('div');
+  line.className = 'can-frame';
+  line.innerHTML = `
+    <span class="can-time">${time}</span>
+    <span class="can-direction ${direction.toLowerCase()}">${direction}</span>
+    <span class="can-id">0x${id}</span>
+    <span class="can-dlc">[${dlc}]</span>
+    <span class="can-data">${formattedData}</span>
+    <span class="can-protocol">${protocol}</span>
+  `;
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+
+  // Update stats
+  totalFrames++;
+  if (direction === 'TX') txFrames++;
+  else rxFrames++;
+
+  document.getElementById('totalFrames').textContent = totalFrames.toLocaleString();
+  document.getElementById('txFrames').textContent = txFrames.toLocaleString();
+  document.getElementById('rxFrames').textContent = rxFrames.toLocaleString();
+  document.getElementById('errorFrames').textContent = errorFrames.toLocaleString();
+
+  // Keep last 300 lines
+  while (log.children.length > 300) log.removeChild(log.firstChild);
+}
+
+function sendFrame() {
+  const id = document.getElementById('frameId').value.trim().toUpperCase();
+  const data = document.getElementById('frameData').value.trim().toUpperCase();
+  const protocol = document.getElementById('frameProtocol').value.toUpperCase();
+  addFrameLog(id, data, protocol, 'TX');
+}
+
+// Fetch real CAN frames from the API and display them
+async function fetchCANFrames() {
+  try {
+    const resp = await fetch('http://127.0.0.1:8080/api/can/frames');
+    if (!resp.ok) return;
+    const json = await resp.json();
+    if (json.frames && json.frames.length > 0) {
+      // Add only the newest frames (last 2 from the batch)
+      const newFrames = json.frames.slice(-2);
+      for (const frame of newFrames) {
+        const protocol = frame.description.includes('J1939') ? 'J1939' :
+                        frame.description.includes('OBD') ? 'OBD-II' :
+                        frame.description.includes('CANopen') ? 'CANopen' : 'CAN';
+        addFrameLog(frame.id.replace('0x', ''), frame.data, protocol, frame.direction);
+      }
+    }
+  } catch (e) {
+    // Silently fail â€” CAN frames are optional
+  }
+}
+
+// Legacy simulateCANFrame kept for backward compatibility
+function simulateCANFrame(s) {
+  // Now uses real CAN frames from API via fetchCANFrames()
+}
+
+// ---------------------------------------------------------------------------
+// Chassis sensors fetch and update
+// ---------------------------------------------------------------------------
+async function fetchChassisSensors() {
+  try {
+    const resp = await fetch('http://127.0.0.1:8080/api/chassis/sensors');
+    if (!resp.ok) return;
+    const json = await resp.json();
+    const s = {};
+    for (const sensor of json.sensors) s[sensor.id] = sensor;
+
+    document.getElementById('ch-brake-pressure').textContent = s.brake_pressure?.value + ' bar' || 'â€“';
+    document.getElementById('ch-wheel-fl').textContent = s.wheel_speed_fl?.value + ' km/h' || 'â€“';
+    document.getElementById('ch-wheel-fr').textContent = s.wheel_speed_fr?.value + ' km/h' || 'â€“';
+    document.getElementById('ch-wheel-rl').textContent = s.wheel_speed_rl?.value + ' km/h' || 'â€“';
+    document.getElementById('ch-wheel-rr').textContent = s.wheel_speed_rr?.value + ' km/h' || 'â€“';
+
+    const absEl = document.getElementById('ch-abs-active');
+    absEl.textContent = s.abs_active?.value ? 'ACTIVE' : 'Inactive';
+    absEl.className = 'badge ' + (s.abs_active?.value ? 'badge-warn' : 'badge-ok');
+
+    document.getElementById('ch-brake-pad-front').textContent = s.brake_pad_wear_front?.value + ' %' || 'â€“';
+    document.getElementById('ch-brake-pad-rear').textContent = s.brake_pad_wear_rear?.value + ' %' || 'â€“';
+    document.getElementById('ch-brake-fluid').textContent = s.brake_fluid_level?.value + ' %' || 'â€“';
+
+    document.getElementById('ch-steering-angle').textContent = s.steering_angle?.value + ' Â°' || 'â€“';
+    document.getElementById('ch-steering-rate').textContent = s.steering_rate?.value + ' deg/s' || 'â€“';
+    document.getElementById('ch-steering-torque').textContent = s.steering_torque?.value + ' Nm' || 'â€“';
+
+    const epsEl = document.getElementById('ch-eps-status');
+    epsEl.textContent = s.eps_status?.value || 'Normal';
+    epsEl.className = 'badge ' + (s.eps_status?.value === 'normal' ? 'badge-ok' : 'badge-warn');
+  } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Body sensors fetch and update
+// ---------------------------------------------------------------------------
+async function fetchBodySensors() {
+  try {
+    const resp = await fetch('http://127.0.0.1:8080/api/body/sensors');
+    if (!resp.ok) return;
+    const json = await resp.json();
+    const s = {};
+    for (const sensor of json.sensors) s[sensor.id] = sensor;
+
+    // Doors
+    ['fl','fr','rl','rr'].forEach(pos => {
+      const el = document.getElementById('bd-door-' + pos);
+      const open = s['door_' + pos]?.value;
+      el.textContent = open ? 'OPEN' : 'Closed';
+      el.className = 'badge ' + (open ? 'badge-warn' : 'badge-ok');
+    });
+
+    const hoodEl = document.getElementById('bd-hood');
+    hoodEl.textContent = s.hood?.value ? 'OPEN' : 'Closed';
+    hoodEl.className = 'badge ' + (s.hood?.value ? 'badge-warn' : 'badge-ok');
+
+    const trunkEl = document.getElementById('bd-trunk');
+    trunkEl.textContent = s.trunk?.value ? 'OPEN' : 'Closed';
+    trunkEl.className = 'badge ' + (s.trunk?.value ? 'badge-warn' : 'badge-ok');
+
+    const lockedEl = document.getElementById('bd-locked');
+    lockedEl.textContent = s.vehicle_locked?.value ? 'Locked' : 'Unlocked';
+    lockedEl.className = 'badge ' + (s.vehicle_locked?.value ? 'badge-ok' : 'badge-info');
+
+    // Seatbelts
+    const sbdEl = document.getElementById('bd-seatbelt-d');
+    sbdEl.textContent = s.seatbelt_driver?.value ? 'Buckled' : 'UNBUCKLED';
+    sbdEl.className = 'badge ' + (s.seatbelt_driver?.value ? 'badge-ok' : 'badge-danger');
+
+    const sbpEl = document.getElementById('bd-seatbelt-p');
+    sbpEl.textContent = s.seatbelt_passenger?.value ? 'Buckled' : 'Unbuckled';
+    sbpEl.className = 'badge ' + (s.seatbelt_passenger?.value ? 'badge-ok' : 'badge-warn');
+
+    // Lights
+    const hazardEl = document.getElementById('bd-hazard');
+    hazardEl.textContent = s.hazard_lights?.value ? 'ON' : 'Off';
+    hazardEl.className = 'badge ' + (s.hazard_lights?.value ? 'badge-danger' : 'badge-ok');
+
+    document.getElementById('bd-headlights').textContent = s.headlights?.value || 'â€“';
+    document.getElementById('bd-wipers').textContent = s.wipers?.value || 'â€“';
+
+    // Climate
+    document.getElementById('bd-cabin-temp').textContent = s.cabin_temp?.value + ' Â°C' || 'â€“';
+    document.getElementById('bd-target-temp').textContent = s.target_temp?.value + ' Â°C' || 'â€“';
+
+    const acEl = document.getElementById('bd-ac-compressor');
+    acEl.textContent = s.ac_compressor?.value ? 'ON' : 'Off';
+    acEl.className = 'badge ' + (s.ac_compressor?.value ? 'badge-ok' : 'badge-info');
+
+    document.getElementById('bd-ac-pressure').textContent = s.ac_pressure?.value + ' bar' || 'â€“';
+    document.getElementById('bd-fan-speed').textContent = s.fan_speed?.value || 'â€“';
+
+    const defrostEl = document.getElementById('bd-defrost');
+    defrostEl.textContent = s.defrost?.value ? 'ON' : 'Off';
+    defrostEl.className = 'badge ' + (s.defrost?.value ? 'badge-ok' : 'badge-info');
+
+    const recircEl = document.getElementById('bd-recirc');
+    recircEl.textContent = s.recirculation?.value ? 'ON' : 'Off';
+    recircEl.className = 'badge ' + (s.recirculation?.value ? 'badge-ok' : 'badge-info');
+
+    document.getElementById('bd-vent-mode').textContent = s.vent_mode?.value || 'â€“';
+  } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// ADAS & TPMS sensors fetch and update
+// ---------------------------------------------------------------------------
+async function fetchAdasTpmsSensors() {
+  try {
+    const resp = await fetch('http://127.0.0.1:8080/api/adas/sensors');
+    if (!resp.ok) return;
+    const json = await resp.json();
+    const s = {};
+    for (const sensor of json.sensors) s[sensor.id] = sensor;
+
+    // Vehicle ahead
+    const vaEl = document.getElementById('ad-vehicle-ahead');
+    vaEl.textContent = s.vehicle_ahead_detected?.value ? 'Detected' : 'None';
+    vaEl.className = 'badge ' + (s.vehicle_ahead_detected?.value ? 'badge-warn' : 'badge-ok');
+
+    document.getElementById('ad-distance').textContent = s.distance_to_vehicle?.value ? s.distance_to_vehicle.value + ' m' : 'â€“';
+
+    const fcwEl = document.getElementById('ad-collision-warn');
+    fcwEl.textContent = s.forward_collision_warning?.value ? 'WARNING!' : 'Clear';
+    fcwEl.className = 'badge ' + (s.forward_collision_warning?.value ? 'badge-danger' : 'badge-ok');
+
+    document.getElementById('ad-collision-time').textContent = s.collision_time?.value ? s.collision_time.value + ' s' : 'â€“';
+
+    const acEl = document.getElementById('ad-cruise-active');
+    acEl.textContent = s.adaptive_cruise_active?.value ? 'Active' : 'Off';
+    acEl.className = 'badge ' + (s.adaptive_cruise_active?.value ? 'badge-ok' : 'badge-info');
+
+    document.getElementById('ad-cruise-speed').textContent = s.adaptive_cruise_set_speed?.value ? s.adaptive_cruise_set_speed.value + ' km/h' : 'â€“';
+
+    // Lane
+    document.getElementById('ad-lane-pos').textContent = s.lane_position?.value != null ? s.lane_position.value.toFixed(2) : 'â€“';
+
+    const ldEl = document.getElementById('ad-lane-depart');
+    ldEl.textContent = s.lane_departure_warning?.value ? 'WARNING!' : 'Clear';
+    ldEl.className = 'badge ' + (s.lane_departure_warning?.value ? 'badge-danger' : 'badge-ok');
+
+    const bslEl = document.getElementById('ad-blind-left');
+    bslEl.textContent = s.blind_spot_left?.value ? 'Vehicle!' : 'Clear';
+    bslEl.className = 'badge ' + (s.blind_spot_left?.value ? 'badge-warn' : 'badge-ok');
+
+    const bsrEl = document.getElementById('ad-blind-right');
+    bsrEl.textContent = s.blind_spot_right?.value ? 'Vehicle!' : 'Clear';
+    bsrEl.className = 'badge ' + (s.blind_spot_right?.value ? 'badge-warn' : 'badge-ok');
+
+    const adasEl = document.getElementById('ad-status');
+    adasEl.textContent = s.adas_status?.value || 'Normal';
+    adasEl.className = 'badge ' + (s.adas_status?.value === 'normal' ? 'badge-ok' : 'badge-warn');
+
+    // TPMS
+    const tpResp = await fetch('http://127.0.0.1:8080/api/tpms/sensors');
+    if (tpResp.ok) {
+      const tpJson = await tpResp.json();
+      const tp = {};
+      for (const sensor of tpJson.sensors) tp[sensor.id] = sensor;
+
+      ['fl','fr','rl','rr'].forEach(pos => {
+        document.getElementById('tp-pressure-' + pos).textContent = tp['tire_pressure_' + pos]?.value + ' kPa' || 'â€“';
+        document.getElementById('tp-temp-' + pos).textContent = tp['tire_temp_' + pos]?.value + ' Â°C' || 'â€“';
+      });
+    }
+  } catch (e) {}
+}
+
+// ---------------------------------------------------------------------------
+// Network Topology Visualization
+// ---------------------------------------------------------------------------
+function drawTopology() {
+  const canvas = document.getElementById('topologyCanvas');
+  if (!canvas) return;
+
+  const container = canvas.parentElement;
+  canvas.width = container.clientWidth;
+  canvas.height = container.clientHeight;
+
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+
+  // Clear
+  ctx.clearRect(0, 0, w, h);
+
+  // Draw CAN bus lines
+  const busY = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(50, busY);
+  ctx.lineTo(w - 50, busY);
+  ctx.strokeStyle = '#3b82f6';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Label
+  ctx.fillStyle = '#64748b';
+  ctx.font = '12px Segoe UI';
+  ctx.textAlign = 'center';
+  ctx.fillText('CAN BUS (500 kbps)', w / 2, busY - 15);
+
+  // Nodes
+  const nodes = [
+    { x: 80, y: busY - 80, label: 'ECU', color: '#22c55e', protocol: 'J1939' },
+    { x: 200, y: busY + 80, label: 'TCU', color: '#22c55e', protocol: 'J1939' },
+    { x: 320, y: busY - 80, label: 'ABS', color: '#eab308', protocol: 'J1939' },
+    { x: 440, y: busY + 80, label: 'Steering', color: '#22c55e', protocol: 'CANopen' },
+    { x: 560, y: busY - 80, label: 'Brakes', color: '#22c55e', protocol: 'CANopen' },
+    { x: 680, y: busY + 80, label: 'Climate', color: '#22c55e', protocol: 'CANopen' },
+    { x: 800, y: busY - 80, label: 'Infotain.', color: '#3b82f6', protocol: 'Body CAN' },
+    { x: 920, y: busY + 80, label: 'Doors', color: '#22c55e', protocol: 'Body CAN' }
+  ];
+
+  // Draw connections
+  nodes.forEach(node => {
+    ctx.beginPath();
+    ctx.moveTo(node.x, busY);
+    ctx.lineTo(node.x, node.y + (node.y > busY ? -30 : 30));
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // Draw nodes
+  nodes.forEach(node => {
+    // Node circle
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 25, 0, 2 * Math.PI);
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = node.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Status dot
+    ctx.beginPath();
+    ctx.arc(node.x + 18, node.y - 18, 4, 0, 2 * Math.PI);
+    ctx.fillStyle = node.color;
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText(node.label, node.x, node.y + 5);
+
+    // Protocol
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px Segoe UI';
+    ctx.fillText(node.protocol, node.x, node.y + (node.y > busY ? 50 : -35));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Clock
+// ---------------------------------------------------------------------------
+function updateClock() {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {
+    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+setInterval(fetchSensors, 1000);
+setInterval(updateClock, 1000);
+setInterval(fetchCANFrames, 2000);
+setInterval(fetchChassisSensors, 1000);
+setInterval(fetchBodySensors, 1000);
+setInterval(fetchAdasTpmsSensors, 1000);
+setInterval(checkOpcUaStatus, 5000);
+
+// Initial fetch
+fetchSensors();
+fetchChassisSensors();
+fetchBodySensors();
+fetchAdasTpmsSensors();
+updateClock();
+checkOpcUaStatus();
+
+// Handle window resize for topology
+window.addEventListener('resize', () => {
+  if (document.getElementById('tab-network').classList.contains('active')) {
+    drawTopology();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// WebSocket Connection
+// ---------------------------------------------------------------------------
+let ws = null;
+let wsReconnectTimer = null;
+const WS_URL = 'ws://127.0.0.1:8765';
+
+function connectWebSocket() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+
+  try {
+    ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => {
+      document.getElementById('wsStatus').textContent = 'WebSocket: Connected';
+      document.getElementById('wsStatus').style.color = 'var(--green)';
+      wsReconnectTimer = null;
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        handleWebSocketData(data);
+      } catch (e) {
+        console.error('WebSocket parse error:', e);
+      }
+    };
+
+    ws.onclose = () => {
+      document.getElementById('wsStatus').textContent = 'WebSocket: Disconnected';
+      document.getElementById('wsStatus').style.color = 'var(--yellow)';
+      // Reconnect after 3 seconds
+      wsReconnectTimer = setTimeout(connectWebSocket, 3000);
+    };
+
+    ws.onerror = () => {
+      document.getElementById('wsStatus').textContent = 'WebSocket: Error';
+      document.getElementById('wsStatus').style.color = 'var(--red)';
+    };
+  } catch (e) {
+    document.getElementById('wsStatus').textContent = 'WebSocket: Unavailable';
+    document.getElementById('wsStatus').style.color = 'var(--muted)';
+    wsReconnectTimer = setTimeout(connectWebSocket, 5000);
+  }
+}
+
+function handleWebSocketData(data) {
+  // Update chart with WebSocket data
+  if (data.powertrain && data.powertrain.sensors) {
+    const ts = data.timestamp || Date.now() / 1000;
+    for (const s of data.powertrain.sensors) {
+      addChartDataPoint(s.id, ts, s.value);
+    }
+  }
+  // Also update the dashboard display
+  if (data.powertrain && data.powertrain.sensors) {
+    const sensorObj = {};
+    for (const s of data.powertrain.sensors) {
+      sensorObj[s.id] = { value: s.value, unit: s.unit };
+    }
+    sensorData = sensorObj;
+    window.vehicleState = data.vehicle_state || 'unknown';
+    window.gear = data.gear || 1;
+    updateDashboard(sensorData);
+  }
+}
+
+// Connect WebSocket on page load
+connectWebSocket();
+
+// ---------------------------------------------------------------------------
+// Chart.js Real-Time Charts
+// ---------------------------------------------------------------------------
+let mainChart = null;
+let chartRangeSeconds = 10;
+const chartDataBuffers = {};  // sensor_id -> [{x: timestamp, y: value}]
+const maxChartPoints = 600;  // 5min at 1Hz
+
+const chartSensorColors = {
+  speed: '#3b82f6',
+  rpm: '#ef4444',
+  engine_temp: '#f97316',
+  throttle: '#22c55e',
+  fuel_level: '#a855f7',
+  battery_voltage: '#eab308',
+  oil_temp: '#06b6d4',
+  maf: '#ec4899',
+};
+
+const chartSensorLabels = {
+  speed: 'Speed (km/h)',
+  rpm: 'RPM',
+  engine_temp: 'Temp (Â°C)',
+  throttle: 'Throttle (%)',
+  fuel_level: 'Fuel (%)',
+  battery_voltage: 'Battery (V)',
+  oil_temp: 'Oil Temp (Â°C)',
+  maf: 'MAF (g/s)',
+};
+
+// Track which sensors are visible
+const chartSensorVisible = {
+  speed: true,
+  rpm: true,
+  engine_temp: true,
+  throttle: true,
+  fuel_level: false,
+  battery_voltage: false,
+  oil_temp: false,
+  maf: false,
+};
+
+function initChart() {
+  if (mainChart) return;  // Already initialized
+
+  const canvas = document.getElementById('mainChart');
+  if (!canvas) return;
+
+  // Build datasets for visible sensors
+  const datasets = [];
+  for (const [id, visible] of Object.entries(chartSensorVisible)) {
+    if (visible) {
+      datasets.push({
+        label: chartSensorLabels[id] || id,
+        data: chartDataBuffers[id] || [],
+        borderColor: chartSensorColors[id] || '#fff',
+        backgroundColor: (chartSensorColors[id] || '#fff') + '20',
+        borderWidth: 2,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        tension: 0.1,
+        fill: false,
+        yAxisID: 'y',
+      });
+    }
+  }
+
+  mainChart = new Chart(canvas.getContext('2d'), {
+    type: 'line',
+    data: { datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      parsing: false,
+      scales: {
+        x: {
+          type: 'linear',
+          title: { display: true, text: 'Time (s)', color: '#64748b' },
+          ticks: { color: '#64748b', maxTicksLimit: 10 },
+          grid: { color: 'rgba(59,130,246,0.05)' },
+          min: 'auto',
+          max: 'auto',
+        },
+        y: {
+          position: 'left',
+          title: { display: true, text: 'Value', color: '#64748b' },
+          ticks: { color: '#64748b' },
+          grid: { color: 'rgba(59,130,246,0.05)' },
+        },
+      },
+      plugins: {
+        legend: {
+          display: true,
+          labels: { color: '#e2e8f0', boxWidth: 12, font: { size: 11 } },
+        },
+        zoom: {
+          pan: { enabled: true, mode: 'xy' },
+          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'xy' },
+        },
+      },
+    },
+  });
+}
+
+function addChartDataPoint(sensorId, timestamp, value) {
+  if (!chartDataBuffers[sensorId]) {
+    chartDataBuffers[sensorId] = [];
+  }
+  chartDataBuffers[sensorId].push({ x: timestamp, y: value });
+
+  // Limit buffer size
+  if (chartDataBuffers[sensorId].length > maxChartPoints) {
+    chartDataBuffers[sensorId] = chartDataBuffers[sensorId].slice(-maxChartPoints);
+  }
+
+  // Update chart if it exists
+  if (mainChart) {
+    updateChartData();
+  }
+}
+
+function updateChartData() {
+  if (!mainChart) return;
+
+  const now = Date.now() / 1000;
+  const minX = chartRangeSeconds > 0 ? now - chartRangeSeconds : 0;
+
+  for (const [i, dataset] of mainChart.data.datasets.entries()) {
+    const sensorId = dataset.label.split(' (')[0];  // Extract sensor id from label
+    const buffer = chartDataBuffers[sensorId] || [];
+
+    // Filter by time range
+    const filtered = chartRangeSeconds > 0
+      ? buffer.filter(p => p.x >= minX)
+      : buffer;
+
+    dataset.data = filtered;
+  }
+
+  // Set x-axis range
+  if (chartRangeSeconds > 0) {
+    mainChart.options.scales.x.min = minX;
+    mainChart.options.scales.x.max = now;
+  } else {
+    mainChart.options.scales.x.min = 'auto';
+    mainChart.options.scales.x.max = 'auto';
+  }
+
+  mainChart.update('none');  // 'none' for performance
+}
+
+function setChartRange(seconds, btn) {
+  chartRangeSeconds = seconds;
+  // Update button styles
+  document.querySelectorAll('.chart-range-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  if (mainChart) updateChartData();
+}
+
+function toggleChartSensor(sensorId, visible) {
+  chartSensorVisible[sensorId] = visible;
+  if (!mainChart) return;
+
+  // Rebuild datasets
+  mainChart.data.datasets = [];
+  for (const [id, isVisible] of Object.entries(chartSensorVisible)) {
+    if (isVisible) {
+      mainChart.data.datasets.push({
+        label: chartSensorLabels[id] || id,
+        data: chartDataBuffers[id] || [],
+        borderColor: chartSensorColors[id] || '#fff',
+        backgroundColor: (chartSensorColors[id] || '#fff') + '20',
+        borderWidth: 2,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        tension: 0.1,
+        fill: false,
+        yAxisID: 'y',
+      });
+    }
+  }
+  updateChartData();
+}
+
+function resetChartZoom() {
+  if (mainChart) {
+    mainChart.resetZoom();
+    updateChartData();
+  }
+}
+
+// Add CSS for chart range buttons
+const chartStyle = document.createElement('style');
+chartStyle.textContent = `
+  .chart-range-btn {
+    font-size: 12px;
+    padding: 4px 12px;
+    background: rgba(59,130,246,0.1);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .chart-range-btn:hover {
+    background: rgba(59,130,246,0.2);
+    color: var(--text);
+  }
+  .chart-range-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+`;
+document.head.appendChild(chartStyle);
+</script>
+
+</body>
+</html>

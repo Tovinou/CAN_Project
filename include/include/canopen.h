@@ -14,4 +14,4 @@ void canopen_receive_message(uint32_t *id, uint8_t *data, uint8_t *length);
 }
 #endif
 
-#endif // CANOPEN_H
+#endif /* CANOPEN_H */

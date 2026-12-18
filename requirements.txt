@@ -1,0 +1,18 @@
+# CAN Project – Vehicle Sensor API Dependencies
+# Install with: pip install -r requirements.txt
+
+# WebSocket streaming
+websockets>=12.0
+
+# MQTT bidirectional communication
+paho-mqtt>=2.0
+
+# PostgreSQL / TimescaleDB persistence
+psycopg2-binary>=2.9
+
+# Testing
+pytest>=7.0
+pytest-asyncio>=0.21
+
+# E2E browser testing (optional)
+# playwright>=1.40
