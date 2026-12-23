@@ -1,8 +1,8 @@
 # Simple Makefile for the CAN Project (with OPC UA integration)
 CXX      = g++
 CC       = gcc
-CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude/include -pthread
-CFLAGS   = -Wall -Wextra -Iinclude/include
+CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude -pthread
+CFLAGS   = -Wall -Wextra -Iinclude
 ifeq ($(OS),Windows_NT)
 LDLIBS += -lws2_32
 endif
@@ -10,7 +10,7 @@ ifeq ($(shell uname -s),Linux)
 LDLIBS += -lutil
 endif
 
-SOURCE_DIR = src/src
+SOURCE_DIR = src
 BUILD_DIR = build
 
 OBJS = $(BUILD_DIR)/main.o \
