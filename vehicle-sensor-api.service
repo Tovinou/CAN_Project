@@ -8,10 +8,12 @@ Type=simple
 User=vehicle-api
 Group=vehicle-api
 WorkingDirectory=/opt/vehicle-command-center
-EnvironmentFile=/etc/vehicle-command-center/api.env
-ExecStart=/usr/bin/python3 /opt/vehicle-command-center/api/sensor_api.py
+EnvironmentFile=/opt/vehicle-command-center/.env
+ExecStart=/opt/vehicle-command-center/.venv/bin/python3 /opt/vehicle-command-center/api/sensor_api.py
 Restart=on-failure
 RestartSec=5
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAN Project â€“ Full Vehicle Sensor API
+CAN Project – Full Vehicle Sensor API
 Simulates a complete vehicle sensor suite including:
 - OBD-II/ELM327 powertrain sensors (19 sensors)
 - Chassis CAN: ABS/brakes, steering (10 sensors)
@@ -11,24 +11,26 @@ Simulates a complete vehicle sensor suite including:
 Total: 57 sensors with realistic physics and CAN frame generation.
 
 Endpoints:
-    GET /api/sensors          â€“ All OBD-II powertrain sensors
-    GET /api/sensors/<id>     â€“ Single sensor with raw CAN frame
-    GET /api/chassis/sensors  â€“ ABS/brakes, steering sensors
-    GET /api/body/sensors     â€“ Doors, seatbelts, lights, climate
-    GET /api/adas/sensors     â€“ Driver assistance sensors
-    GET /api/tpms/sensors     â€“ Tire pressure monitoring
-    GET /api/all/sensors      â€“ ALL sensors from all systems
-    GET /api/can/frames       â€“ Live CAN bus frame stream
-    GET /api/obd2/pids        â€“ Supported PID list
-    GET /api/dtc              â€“ Diagnostic Trouble Codes
-    GET /api/vehicle/info     â€“ Vehicle identification
-    GET /api/health           â€“ API health check
+    GET /api/sensors          – All OBD-II powertrain sensors
+    GET /api/sensors/<id>     – Single sensor with raw CAN frame
+    GET /api/chassis/sensors  – ABS/brakes, steering sensors
+    GET /api/body/sensors     – Doors, seatbelts, lights, climate
+    GET /api/adas/sensors     – Driver assistance sensors
+    GET /api/tpms/sensors     – Tire pressure monitoring
+    GET /api/all/sensors      – ALL sensors from all systems
+    GET /api/can/frames       – Live CAN bus frame stream
+    GET /api/obd2/pids        – Supported PID list
+    GET /api/dtc              – Diagnostic Trouble Codes
+    GET /api/vehicle/info     – Vehicle identification
+    GET /api/health           – API health check
+    GET /api/modbus/status    – Modbus TCP connection and input registers
 """
 
 import json
 import logging
 import math
 import os
+import socket
 import time
 import random
 import struct
@@ -42,33 +44,38 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+try:
+    from .modbus_client import ModbusTcpReader
+except ImportError:
+    from modbus_client import ModbusTcpReader
+
 # ---------------------------------------------------------------------------
 # OBD-II PID Definitions
 # ---------------------------------------------------------------------------
 
 class OBD2PID:
     """Standard OBD-II Mode 01 PIDs with byte format and conversion formulas."""
-
+    
     # PID -> (name, bytes_needed, unit, formula_description)
     PIDS = {
-        0x04: ("Calculated Engine Load", 1, "%", "A Ã— 100/255"),
-        0x05: ("Engine Coolant Temperature", 1, "Â°C", "A âˆ’ 40"),
-        0x06: ("Short Term Fuel Trim Bank 1", 1, "%", "(A âˆ’ 128) Ã— 100/128"),
-        0x07: ("Long Term Fuel Trim Bank 1", 1, "%", "(A âˆ’ 128) Ã— 100/128"),
+        0x04: ("Calculated Engine Load", 1, "%", "A × 100/255"),
+        0x05: ("Engine Coolant Temperature", 1, "°C", "A − 40"),
+        0x06: ("Short Term Fuel Trim Bank 1", 1, "%", "(A − 128) × 100/128"),
+        0x07: ("Long Term Fuel Trim Bank 1", 1, "%", "(A − 128) × 100/128"),
         0x0A: ("Intake Manifold Pressure", 1, "kPa", "A"),
-        0x0C: ("Engine RPM", 2, "rpm", "((A Ã— 256) + B) / 4"),
+        0x0C: ("Engine RPM", 2, "rpm", "((A × 256) + B) / 4"),
         0x0D: ("Vehicle Speed", 1, "km/h", "A"),
-        0x0E: ("Timing Advance", 1, "Â°", "A/2 âˆ’ 64"),
-        0x0F: ("Intake Air Temperature", 1, "Â°C", "A âˆ’ 40"),
-        0x10: ("Air Flow Rate (MAF)", 2, "g/s", "((A Ã— 256) + B) / 100"),
-        0x11: ("Throttle Position", 1, "%", "A Ã— 100/255"),
-        0x13: ("Ambient Air Temperature", 1, "Â°C", "A âˆ’ 40"),
-        0x1F: ("Run Time Since Engine Start", 2, "s", "(A Ã— 256) + B"),
-        0x2F: ("Fuel Tank Level Input", 1, "%", "A Ã— 100/255"),
-        0x42: ("Control Module Voltage", 2, "V", "((A Ã— 256) + B) / 1000"),
-        0x46: ("Ambient Air Temperature", 1, "Â°C", "A âˆ’ 40"),
-        0x5C: ("Engine Oil Temperature", 1, "Â°C", "A âˆ’ 40"),
-        0x5E: ("Engine Fuel Rate", 2, "L/h", "((A Ã— 256) + B) / 20"),
+        0x0E: ("Timing Advance", 1, "°", "A/2 − 64"),
+        0x0F: ("Intake Air Temperature", 1, "°C", "A − 40"),
+        0x10: ("Air Flow Rate (MAF)", 2, "g/s", "((A × 256) + B) / 100"),
+        0x11: ("Throttle Position", 1, "%", "A × 100/255"),
+        0x13: ("Ambient Air Temperature", 1, "°C", "A − 40"),
+        0x1F: ("Run Time Since Engine Start", 2, "s", "(A × 256) + B"),
+        0x2F: ("Fuel Tank Level Input", 1, "%", "A × 100/255"),
+        0x42: ("Control Module Voltage", 2, "V", "((A × 256) + B) / 1000"),
+        0x46: ("Ambient Air Temperature", 1, "°C", "A − 40"),
+        0x5C: ("Engine Oil Temperature", 1, "°C", "A − 40"),
+        0x5E: ("Engine Fuel Rate", 2, "L/h", "((A × 256) + B) / 20"),
     }
 
     @classmethod
@@ -180,7 +187,7 @@ class OBD2PID:
 
 class CANFrameBuilder:
     """Builds raw CAN frames for OBD-II request/response simulation."""
-
+    
     @staticmethod
     def obd2_request(pid: int) -> dict:
         """Build OBD-II request CAN frame (Mode 01)."""
@@ -194,7 +201,7 @@ class CANFrameBuilder:
             "data": " ".join(f"{b:02X}" for b in data),
             "description": f"Mode 01 PID 0x{pid:02X} Request"
         }
-
+    
     @staticmethod
     def obd2_response(pid: int, raw_bytes: bytes) -> dict:
         """Build OBD-II response CAN frame (Mode 01)."""
@@ -228,13 +235,13 @@ class DrivingState(Enum):
 class VehicleSimulator:
     """
     Simulates a real vehicle's sensor data as if read from OBD-II PIDs.
-
+    
     Uses a state machine to model realistic driving behavior including
     engine warm-up, acceleration patterns, fuel consumption, and
     temperature dynamics. Values are encoded as proper OBD-II PID responses
     with raw CAN frame data.
     """
-
+    
     def __init__(self):
         self.start_time = time.time()
         self.engine_start_time = None
@@ -260,16 +267,16 @@ class VehicleSimulator:
         self._can_frames = []  # Recent CAN frames for /api/can/frames
         self._frame_count = 0
         self._warmup_phase = True  # Engine warmup tracking
-
+        
         # Driving cycle parameters
         self._cycle_time = 0.0
         self._next_state_change = 5.0  # First state change at 5 seconds
-
+        
         # Vehicle info (simulated VIN)
         self._vin = "1HGBH41JXMN109186"
         self._calibration_id = "CAL-2024-001"
         self._ecu_name = "Powertrain Control Module"
-
+        
         # ---- CHASSIS CAN: ABS/Brakes ----
         self._brake_pressure = 0.0  # bar
         self._wheel_speed_fl = 0.0  # km/h front left
@@ -280,13 +287,13 @@ class VehicleSimulator:
         self._brake_pad_wear_front = 72.0  # % remaining
         self._brake_pad_wear_rear = 68.0   # % remaining
         self._brake_fluid_level = 95.0     # %
-
+        
         # ---- CHASSIS CAN: Steering ----
         self._steering_angle = 0.0    # degrees (-540 to +540)
         self._steering_rate = 0.0     # degrees/sec
         self._steering_torque = 0.0   # Nm
         self._eps_status = "normal"   # normal, warning, fault
-
+        
         # ---- BODY CAN: Doors & Security ----
         self._door_fl = False   # front left driver
         self._door_fr = False   # front right passenger
@@ -300,27 +307,27 @@ class VehicleSimulator:
         self._hazard_lights = False
         self._headlights = "off"  # off, parking, low, high
         self._wipers = "off"      # off, intermittent, low, high
-
+        
         # ---- BODY CAN: Climate Control ----
-        self._cabin_temp = 22.0       # Â°C
-        self._target_temp = 21.0      # Â°C
+        self._cabin_temp = 22.0       # °C
+        self._target_temp = 21.0      # °C
         self._ac_compressor = False
         self._ac_pressure = 0.0       # bar
         self._fan_speed = 0           # 0-7
         self._defrost = False
         self._recirculation = False
         self._vent_mode = "auto"      # auto, feet, face, defrost, mix
-
+        
         # ---- TPMS: Tire Pressure Monitoring System ----
         self._tire_pressure_fl = 230.0  # kPa front left
         self._tire_pressure_fr = 230.0  # kPa front right
         self._tire_pressure_rl = 230.0  # kPa rear left
         self._tire_pressure_rr = 230.0  # kPa rear right
-        self._tire_temp_fl = 25.0       # Â°C
-        self._tire_temp_fr = 25.0       # Â°C
-        self._tire_temp_rl = 25.0       # Â°C
-        self._tire_temp_rr = 25.0       # Â°C
-
+        self._tire_temp_fl = 25.0       # °C
+        self._tire_temp_fr = 25.0       # °C
+        self._tire_temp_rl = 25.0       # °C
+        self._tire_temp_rr = 25.0       # °C
+        
         # ---- ADAS: Advanced Driver Assistance Systems ----
         self._distance_to_vehicle = 50.0   # meters (0 if no vehicle detected)
         self._vehicle_ahead_detected = False
@@ -333,27 +340,27 @@ class VehicleSimulator:
         self._adaptive_cruise_active = False
         self._adaptive_cruise_set_speed = 0.0  # km/h
         self._adas_status = "normal"       # normal, warning, fault, degraded
-
+    
     def elapsed(self) -> float:
         """Seconds since API start."""
         return time.time() - self.start_time
-
+    
     def engine_run_time(self) -> float:
         """Seconds since engine start."""
         if self.engine_start_time is None:
             return 0.0
         return time.time() - self.engine_start_time
-
+    
     def _update_driving_state(self):
         """Update vehicle driving state based on time-based driving cycle."""
         t = self.elapsed()
         self._cycle_time = t
-
+        
         # Simulate a realistic driving cycle
         # Pattern: Park -> Start -> Drive -> Stop -> Drive -> Park (repeating)
         cycle_duration = 120.0  # 2-minute full cycle
         cycle_pos = t % cycle_duration
-
+        
         if cycle_pos < 5.0:
             self._state = DrivingState.PARKED
             self._speed = 0.0
@@ -420,16 +427,16 @@ class VehicleSimulator:
             self._throttle = 0.0
             self._engine_rpm = 0.0
             self.engine_start_time = None
-
+        
         # Clamp values
         self._speed = max(0.0, self._speed)
         self._throttle = max(0.0, min(100.0, self._throttle))
         self._engine_rpm = max(0.0, self._engine_rpm)
-
+    
     def _update_thermal_systems(self):
         """Update engine and oil temperature based on driving state."""
         run_time = self.engine_run_time()
-
+        
         if self._state == DrivingState.PARKED and self.engine_start_time is None:
             # Engine off, cool down to ambient
             self._engine_temp += (self._ambient_temp - self._engine_temp) * 0.01
@@ -450,14 +457,14 @@ class VehicleSimulator:
                 target_oil = 95.0 + load_factor * 10.0
                 self._engine_temp += (target_engine - self._engine_temp) * 0.05
                 self._oil_temp += (target_oil - self._oil_temp) * 0.03
-
+            
             # Add small random fluctuations
             self._engine_temp += random.uniform(-0.3, 0.3)
             self._oil_temp += random.uniform(-0.2, 0.2)
-
+        
         # Intake air temp follows ambient with slight variation
         self._intake_air_temp = self._ambient_temp + random.uniform(-1, 1)
-
+    
     def _update_fuel_system(self):
         """Update fuel level and related parameters."""
         if self._state != DrivingState.PARKED or self.engine_start_time:
@@ -467,17 +474,17 @@ class VehicleSimulator:
             throttle_factor = 1.0 + (self._throttle / 100.0) * 1.5
             consumption = base_consumption * speed_factor * throttle_factor
             self._fuel_level = max(0.0, self._fuel_level - consumption)
-
+            
             # Fuel rate in L/h (simulated)
             self._fuel_rate = 5.0 + (self._speed / 120.0) * 10.0 + (self._throttle / 100.0) * 5.0
         else:
             self._fuel_rate = 0.0
-
+        
         # Fuel trims - simulate gradual learning
         self._fuel_trim_st = random.uniform(-5.0, 5.0)
         self._fuel_trim_lt = self._fuel_trim_lt * 0.99 + random.uniform(-0.5, 0.5)
         self._fuel_trim_lt = max(-25.0, min(25.0, self._fuel_trim_lt))
-
+    
     def _update_air_intake(self):
         """Update MAF, MAP, and timing advance."""
         if self._state != DrivingState.PARKED or self.engine_start_time:
@@ -485,7 +492,7 @@ class VehicleSimulator:
             self._maf = (self._engine_rpm / 1000.0) * (self._throttle / 100.0) * 150.0
             self._maf += random.uniform(-2, 2)
             self._maf = max(2.0, self._maf)  # Minimum idle airflow
-
+            
             # MAP: Manifold Absolute Pressure (kPa)
             if self._throttle > 10:
                 self._map_pressure = 30.0 + (self._throttle / 100.0) * 70.0
@@ -493,7 +500,7 @@ class VehicleSimulator:
                 self._map_pressure = 25.0 + random.uniform(-2, 2)
             self._map_pressure += random.uniform(-1, 1)
             self._map_pressure = max(20.0, min(101.3, self._map_pressure))
-
+            
             # Timing advance: correlates with RPM
             self._timing_advance = 10.0 + (self._engine_rpm / 6000.0) * 25.0
             self._timing_advance += random.uniform(-1, 1)
@@ -501,7 +508,7 @@ class VehicleSimulator:
             self._maf = 0.0
             self._map_pressure = 101.3  # Atmospheric pressure when engine off
             self._timing_advance = 0.0
-
+    
     def _update_electrical(self):
         """Update battery voltage."""
         if self._state != DrivingState.PARKED or self.engine_start_time:
@@ -512,13 +519,13 @@ class VehicleSimulator:
             # Battery discharging slowly when off
             self._battery_voltage = max(12.0, self._battery_voltage - 0.001)
             self._battery_voltage += random.uniform(-0.02, 0.02)
-
+    
     def _update_odometer(self):
         """Update odometer based on speed."""
         dt = 1.0  # Assume 1-second interval
         distance_km = (self._speed / 3600.0) * dt
         self._odometer += distance_km
-
+    
     def _update_chassis_brakes(self):
         """Update ABS/brake system based on driving state."""
         # Brake pressure based on braking state
@@ -528,35 +535,35 @@ class VehicleSimulator:
             self._brake_pressure = 1.0 + random.uniform(0, 0.5)
         else:
             self._brake_pressure = max(0.0, self._brake_pressure - 0.5)
-
+        
         # ABS activates during hard braking at speed
         if self._brake_pressure > 4.0 and self._speed > 40.0:
             self._abs_active = random.random() < 0.3
         else:
             self._abs_active = False
-
+        
         # Wheel speeds - slight variation from vehicle speed
         speed_variation = random.uniform(-2, 2)
         self._wheel_speed_fl = max(0.0, self._speed + speed_variation)
         self._wheel_speed_fr = max(0.0, self._speed + random.uniform(-2, 2))
         self._wheel_speed_rl = max(0.0, self._speed + random.uniform(-2, 2))
         self._wheel_speed_rr = max(0.0, self._speed + random.uniform(-2, 2))
-
+        
         # During ABS, wheel speeds vary more
         if self._abs_active:
             self._wheel_speed_fl += random.uniform(-5, 5)
             self._wheel_speed_fr += random.uniform(-5, 5)
             self._wheel_speed_rl += random.uniform(-5, 5)
             self._wheel_speed_rr += random.uniform(-5, 5)
-
+        
         # Brake pad wear slowly decreases with braking
         if self._brake_pressure > 2.0:
             self._brake_pad_wear_front = max(10.0, self._brake_pad_wear_front - 0.001)
             self._brake_pad_wear_rear = max(10.0, self._brake_pad_wear_rear - 0.0008)
-
+        
         # Brake fluid level slowly decreases
         self._brake_fluid_level = max(80.0, self._brake_fluid_level - 0.0001)
-
+    
     def _update_steering(self):
         """Update steering system based on driving state."""
         # Steering angle varies during driving
@@ -572,20 +579,20 @@ class VehicleSimulator:
         else:
             self._steering_angle *= 0.9
             self._steering_rate = 0.0
-
+        
         # Steering torque correlates with speed and angle
         if self._speed > 0:
             self._steering_torque = abs(self._steering_angle) * 0.05 * (1.0 + self._speed / 100.0)
             self._steering_torque += random.uniform(-0.1, 0.1)
         else:
             self._steering_torque = abs(self._steering_angle) * 0.1 + random.uniform(-0.05, 0.05)
-
+        
         # EPS status - rare faults
         if random.random() < 0.0001:
             self._eps_status = "warning"
         elif random.random() < 0.01 and self._eps_status == "warning":
             self._eps_status = "normal"
-
+    
     def _update_body_systems(self):
         """Update body CAN systems (doors, seatbelts, lights)."""
         # Doors - open when parked, close when driving
@@ -603,7 +610,7 @@ class VehicleSimulator:
             self._door_rr = False
             self._hood = False
             self._trunk = False
-
+        
         # Seatbelt - driver buckled when driving
         if self._state != DrivingState.PARKED:
             self._seatbelt_driver = True
@@ -612,29 +619,29 @@ class VehicleSimulator:
             if random.random() < 0.02:
                 self._seatbelt_driver = not self._seatbelt_driver
                 self._seatbelt_passenger = not self._seatbelt_passenger
-
+        
         # Vehicle locked when parked and doors closed
         if self._state == DrivingState.PARKED and not any([self._door_fl, self._door_fr, self._door_rl, self._door_rr]):
             self._vehicle_locked = random.random() < 0.7
         else:
             self._vehicle_locked = False
-
+        
         # Hazard lights - random activation
         if random.random() < 0.005:
             self._hazard_lights = not self._hazard_lights
-
+        
         # Headlights - based on time of day simulation
         t = self.elapsed()
         if t % 3600 < 1200:  # Simulated "night" period
             self._headlights = "low" if random.random() < 0.8 else "high"
         else:
             self._headlights = "off" if random.random() < 0.7 else "parking"
-
+        
         # Wipers - random activation
         if random.random() < 0.01:
             wiper_states = ["off", "off", "off", "intermittent", "low", "high"]
             self._wipers = random.choice(wiper_states)
-
+    
     def _update_climate_control(self):
         """Update climate control system."""
         # Cabin temp changes based on AC/heating
@@ -644,9 +651,9 @@ class VehicleSimulator:
             self._cabin_temp += (self._target_temp - self._cabin_temp) * 0.02
         else:
             self._cabin_temp += (self._ambient_temp - self._cabin_temp) * 0.01
-
+        
         self._cabin_temp += random.uniform(-0.2, 0.2)
-
+        
         # AC compressor on when needed
         if self._state != DrivingState.PARKED or self.engine_start_time:
             if self._cabin_temp > self._target_temp + 1.0:
@@ -662,7 +669,7 @@ class VehicleSimulator:
         else:
             self._ac_compressor = False
             self._ac_pressure = 0.0
-
+        
         # Fan speed based on temp difference
         temp_diff = abs(self._cabin_temp - self._target_temp)
         if temp_diff > 3.0:
@@ -673,40 +680,40 @@ class VehicleSimulator:
             self._fan_speed = random.choice([1, 2])
         else:
             self._fan_speed = 0
-
+        
         # Defrost when cold
         self._defrost = self._ambient_temp < 5.0 and random.random() < 0.3
-
+        
         # Recirculation when AC on
         self._recirculation = self._ac_compressor and random.random() < 0.6
-
+    
     def _update_tpms(self):
         """Update Tire Pressure Monitoring System."""
         # Base tire pressure ~230 kPa, increases slightly with speed (friction heat)
         # Target pressure = base + speed_effect + temp_effect
         base_pressure = 230.0  # kPa cold tire pressure
         speed_effect = (self._speed / 120.0) * 15.0  # up to +15 kPa at 120 km/h
-        temp_effect = max(0, self._ambient_temp - 20.0) * 0.5  # +0.5 kPa per Â°C above 20Â°C
+        temp_effect = max(0, self._ambient_temp - 20.0) * 0.5  # +0.5 kPa per °C above 20°C
         target_pressure = base_pressure + speed_effect + temp_effect
-
+        
         # Smoothly approach target pressure
         self._tire_pressure_fl += (target_pressure - self._tire_pressure_fl) * 0.02
         self._tire_pressure_fr += (target_pressure - self._tire_pressure_fr) * 0.02
         self._tire_pressure_rl += (target_pressure - self._tire_pressure_rl) * 0.02
         self._tire_pressure_rr += (target_pressure - self._tire_pressure_rr) * 0.02
-
+        
         # Slow pressure loss over time (simulated slow leak)
         self._tire_pressure_fl = max(180.0, self._tire_pressure_fl - 0.005)
         self._tire_pressure_fr = max(180.0, self._tire_pressure_fr - 0.005)
         self._tire_pressure_rl = max(180.0, self._tire_pressure_rl - 0.005)
         self._tire_pressure_rr = max(180.0, self._tire_pressure_rr - 0.005)
-
+        
         # Add small random variation
         self._tire_pressure_fl += random.uniform(-0.3, 0.3)
         self._tire_pressure_fr += random.uniform(-0.3, 0.3)
         self._tire_pressure_rl += random.uniform(-0.3, 0.3)
         self._tire_pressure_rr += random.uniform(-0.3, 0.3)
-
+        
         # Tire temperature based on speed and ambient
         if self._speed > 0:
             target_tire_temp = self._ambient_temp + (self._speed / 120.0) * 20.0
@@ -719,12 +726,12 @@ class VehicleSimulator:
             self._tire_temp_fr += (self._ambient_temp - self._tire_temp_fr) * 0.01
             self._tire_temp_rl += (self._ambient_temp - self._tire_temp_rl) * 0.01
             self._tire_temp_rr += (self._ambient_temp - self._tire_temp_rr) * 0.01
-
+        
         self._tire_temp_fl += random.uniform(-0.3, 0.3)
         self._tire_temp_fr += random.uniform(-0.3, 0.3)
         self._tire_temp_rl += random.uniform(-0.3, 0.3)
         self._tire_temp_rr += random.uniform(-0.3, 0.3)
-
+    
     def _update_adas(self):
         """Update Advanced Driver Assistance Systems."""
         # Vehicle ahead detection based on driving state
@@ -733,7 +740,7 @@ class VehicleSimulator:
             if random.random() < 0.7:
                 self._vehicle_ahead_detected = True
                 self._distance_to_vehicle = max(10.0, 50.0 + random.uniform(-20, 30))
-
+                
                 # Collision warning if too close
                 if self._distance_to_vehicle < 25.0 and self._speed > 60.0:
                     self._forward_collision_warning = True
@@ -751,15 +758,15 @@ class VehicleSimulator:
             self._distance_to_vehicle = 0.0
             self._forward_collision_warning = False
             self._collision_time = 0.0
-
+        
         # Lane position - slight drift with corrections
         self._lane_position = 0.0 + 0.3 * math.sin(self.elapsed() / 5.0)
         self._lane_position += random.uniform(-0.05, 0.05)
         self._lane_position = max(-0.9, min(0.9, self._lane_position))
-
+        
         # Lane departure warning when near edge
         self._lane_departure_warning = abs(self._lane_position) > 0.7
-
+        
         # Blind spot detection
         if self._state in (DrivingState.CRUISING, DrivingState.ACCELERATING):
             self._blind_spot_left = random.random() < 0.15
@@ -767,7 +774,7 @@ class VehicleSimulator:
         else:
             self._blind_spot_left = False
             self._blind_spot_right = False
-
+        
         # Adaptive cruise control
         if self._state == DrivingState.CRUISING and self._vehicle_ahead_detected:
             if not self._adaptive_cruise_active and random.random() < 0.1:
@@ -778,7 +785,7 @@ class VehicleSimulator:
         elif self._state == DrivingState.PARKED:
             self._adaptive_cruise_active = False
             self._adaptive_cruise_set_speed = 0.0
-
+        
         # ADAS status
         warning_count = sum([
             self._lane_departure_warning,
@@ -792,76 +799,76 @@ class VehicleSimulator:
             self._adas_status = "degraded"
         else:
             self._adas_status = "normal"
-
+    
     def _check_dtc_codes(self):
         """Check for diagnostic trouble codes based on sensor thresholds."""
         new_dtc = []
-
+        
         # P0217: Engine Coolant Temperature Too High
         if self._engine_temp > 115.0:
             new_dtc.append({"code": "P0217", "description": "Engine Coolant Over Temperature",
                           "status": "active", "severity": "high"})
-
+        
         # P0522: Engine Oil Pressure Low
         oil_pressure = self._get_oil_pressure()
         if oil_pressure < 1.5 and self._state != DrivingState.PARKED:
             new_dtc.append({"code": "P0522", "description": "Engine Oil Pressure Low",
                           "status": "active", "severity": "high"})
-
+        
         # P0171: System Too Lean (Bank 1)
         if self._fuel_trim_st > 10.0:
             new_dtc.append({"code": "P0171", "description": "System Too Lean Bank 1",
                           "status": "pending", "severity": "medium"})
-
+        
         # P0300: Random/Multiple Cylinder Misfire
         if self._engine_rpm > 0 and abs(self._fuel_trim_st) > 15.0:
             new_dtc.append({"code": "P0300", "description": "Random Multiple Cylinder Misfire",
                           "status": "pending", "severity": "high"})
-
+        
         # P0128: Coolant Thermostat (Coolant Temp Below Regulating Temp)
         if self._warmup_phase and self.engine_run_time() > 300.0:
             new_dtc.append({"code": "P0128", "description": "Coolant Thermostat Below Regulating Temp",
                           "status": "pending", "severity": "low"})
-
+        
         # P0420: Catalyst System Efficiency Below Threshold (simulated after long run)
         if self.engine_run_time() > 3600.0:  # After 1 hour
             new_dtc.append({"code": "P0420", "description": "Catalyst System Efficiency Below Threshold",
                           "status": "history", "severity": "medium"})
-
+        
         # U0100: Lost Communication with ECM/PCM
         if random.random() < 0.001:  # Rare communication error
             new_dtc.append({"code": "U0100", "description": "Lost Communication with ECM/PCM",
                           "status": "pending", "severity": "medium"})
-
+        
         self._dtc_codes = new_dtc
-
+    
     def _generate_can_frames(self):
         """Generate simulated CAN bus frames for current sensor readings."""
         frames = []
-
+        
         if self._state == DrivingState.PARKED and self.engine_start_time is None:
             return frames
-
+        
         # Generate OBD-II request/response pairs for active PIDs
         active_pids = [0x0C, 0x0D, 0x05, 0x11, 0x2F, 0x42, 0x10, 0x0A]
-
+        
         for pid in active_pids:
             # Get the raw bytes for this PID
             value = self._get_pid_value(pid)
             raw_bytes = OBD2PID.encode(pid, value)
-
+            
             # Build request frame
             req_frame = CANFrameBuilder.obd2_request(pid)
             req_frame["timestamp"] = time.time()
             frames.append(req_frame)
-
+            
             # Build response frame
             resp_frame = CANFrameBuilder.obd2_response(pid, raw_bytes)
             resp_frame["timestamp"] = time.time() + 0.001  # 1ms response delay
             frames.append(resp_frame)
-
+            
             self._frame_count += 2
-
+        
         # Add J1939 frames (truck/bus protocol)
         if self._speed > 0:
             # J1939 PGN 0xFC31 (Engine Speed and Vehicle Speed)
@@ -877,14 +884,14 @@ class VehicleSimulator:
                 "timestamp": time.time()
             })
             self._frame_count += 1
-
+        
         # Store recent frames
         self._can_frames.extend(frames)
         if len(self._can_frames) > 100:
             self._can_frames = self._can_frames[-100:]
-
+        
         return frames
-
+    
     def _get_pid_value(self, pid: int) -> float:
         """Get the current value for a given OBD-II PID."""
         if pid == 0x04:  # Engine Load
@@ -925,7 +932,7 @@ class VehicleSimulator:
             return self._fuel_rate
         else:
             return 0.0
-
+    
     def _get_oil_pressure(self) -> float:
         """Calculate oil pressure based on RPM and temperature."""
         if self._state == DrivingState.PARKED and self.engine_start_time is None:
@@ -936,7 +943,7 @@ class VehicleSimulator:
         pressure = (base_pressure + rpm_factor) * temp_factor
         pressure += random.uniform(-0.1, 0.1)
         return max(0.0, pressure)
-
+    
     def update(self):
         """Update all vehicle systems - call once per second."""
         self._update_driving_state()
@@ -953,23 +960,23 @@ class VehicleSimulator:
         self._update_adas()
         self._check_dtc_codes()
         self._generate_can_frames()
-
+    
     def get_sensor(self, sensor_id: str) -> Optional[dict]:
         """Get a single sensor reading with OBD-II PID info."""
         sensor_map = {
             "speed": (0x0D, "Vehicle Speed", "km/h"),
-            "engine_temp": (0x05, "Engine Coolant Temperature", "Â°C"),
+            "engine_temp": (0x05, "Engine Coolant Temperature", "°C"),
             "rpm": (0x0C, "Engine RPM", "rpm"),
             "fuel_level": (0x2F, "Fuel Tank Level", "%"),
             "battery_voltage": (0x42, "Control Module Voltage", "V"),
             "throttle": (0x11, "Throttle Position", "%"),
             "oil_pressure": (None, "Engine Oil Pressure", "bar"),
-            "oil_temp": (0x5C, "Engine Oil Temperature", "Â°C"),
+            "oil_temp": (0x5C, "Engine Oil Temperature", "°C"),
             "maf": (0x10, "Mass Air Flow", "g/s"),
             "map": (0x0A, "Intake Manifold Pressure", "kPa"),
-            "intake_air_temp": (0x0F, "Intake Air Temperature", "Â°C"),
-            "ambient_temp": (0x13, "Ambient Air Temperature", "Â°C"),
-            "timing_advance": (0x0E, "Timing Advance", "Â°"),
+            "intake_air_temp": (0x0F, "Intake Air Temperature", "°C"),
+            "ambient_temp": (0x13, "Ambient Air Temperature", "°C"),
+            "timing_advance": (0x0E, "Timing Advance", "°"),
             "fuel_trim_st": (0x06, "Short Term Fuel Trim", "%"),
             "fuel_trim_lt": (0x07, "Long Term Fuel Trim", "%"),
             "fuel_rate": (0x5E, "Engine Fuel Rate", "L/h"),
@@ -977,19 +984,19 @@ class VehicleSimulator:
             "run_time": (0x1F, "Run Time Since Engine Start", "s"),
             "odometer": (None, "Odometer", "km"),
         }
-
+        
         if sensor_id not in sensor_map:
             return None
-
+        
         pid, name, unit = sensor_map[sensor_id]
-
+        
         if sensor_id == "oil_pressure":
             value = self._get_oil_pressure()
         elif sensor_id == "odometer":
             value = self._odometer
         else:
             value = self._get_pid_value(pid)
-
+        
         result = {
             "id": sensor_id,
             "name": name,
@@ -997,19 +1004,19 @@ class VehicleSimulator:
             "unit": unit,
             "timestamp": time.time()
         }
-
+        
         if pid is not None:
             raw_bytes = OBD2PID.encode(pid, value)
             result["pid"] = f"0x{pid:02X}"
             result["raw_bytes"] = " ".join(f"{b:02X}" for b in raw_bytes)
             result["can_frame"] = CANFrameBuilder.obd2_response(pid, raw_bytes)
-
+        
         return result
-
+    
     def get_all_sensors(self) -> dict:
         """Get all sensor readings with OBD-II PID information."""
         sensors = []
-
+        
         for sensor_id in ["speed", "rpm", "engine_temp", "oil_temp", "throttle",
                          "fuel_level", "battery_voltage", "maf", "map",
                          "intake_air_temp", "ambient_temp", "timing_advance",
@@ -1018,7 +1025,7 @@ class VehicleSimulator:
             sensor = self.get_sensor(sensor_id)
             if sensor:
                 sensors.append(sensor)
-
+        
         return {
             "timestamp": time.time(),
             "uptime": round(self.elapsed(), 1),
@@ -1029,7 +1036,7 @@ class VehicleSimulator:
             "dtc_count": len(self._dtc_codes),
             "can_frame_count": self._frame_count
         }
-
+    
     def get_dtc_codes(self) -> dict:
         """Get current Diagnostic Trouble Codes."""
         return {
@@ -1050,7 +1057,7 @@ class VehicleSimulator:
                 "egr_system": "completed"
             }
         }
-
+    
     def get_vehicle_info(self) -> dict:
         """Get vehicle identification information."""
         return {
@@ -1062,7 +1069,7 @@ class VehicleSimulator:
             "pids_supported": len(OBD2PID.PIDS),
             "timestamp": time.time()
         }
-
+    
     def get_can_frames(self, limit: int = 50) -> dict:
         """Get recent CAN bus frames."""
         frames = self._can_frames[-limit:]
@@ -1072,7 +1079,7 @@ class VehicleSimulator:
             "frame_count": len(frames),
             "frames": frames
         }
-
+    
     def get_supported_pids(self) -> dict:
         """Get list of supported OBD-II PIDs."""
         pids = []
@@ -1089,11 +1096,11 @@ class VehicleSimulator:
             "pid_count": len(pids),
             "pids": pids
         }
-
+    
     # -----------------------------------------------------------------------
     # Chassis CAN sensors
     # -----------------------------------------------------------------------
-
+    
     def get_chassis_sensors(self) -> dict:
         """Get all chassis CAN sensors (ABS/brakes + steering)."""
         sensors = [
@@ -1133,11 +1140,11 @@ class VehicleSimulator:
             "sensor_count": len(sensors),
             "sensors": sensors
         }
-
+    
     # -----------------------------------------------------------------------
     # Body CAN sensors
     # -----------------------------------------------------------------------
-
+    
     def get_body_sensors(self) -> dict:
         """Get all body CAN sensors (doors, seatbelts, lights, climate)."""
         sensors = [
@@ -1167,9 +1174,9 @@ class VehicleSimulator:
             {"id": "wipers", "name": "Wipers", "value": self._wipers, "unit": "status",
              "can_id": "0x222", "description": "Wiper mode (off/intermittent/low/high)"},
             # Climate Control
-            {"id": "cabin_temp", "name": "Cabin Temperature", "value": round(self._cabin_temp, 1), "unit": "Â°C",
+            {"id": "cabin_temp", "name": "Cabin Temperature", "value": round(self._cabin_temp, 1), "unit": "°C",
              "can_id": "0x230", "description": "Interior cabin temperature"},
-            {"id": "target_temp", "name": "Target Temperature", "value": round(self._target_temp, 1), "unit": "Â°C",
+            {"id": "target_temp", "name": "Target Temperature", "value": round(self._target_temp, 1), "unit": "°C",
              "can_id": "0x231", "description": "Climate control set temperature"},
             {"id": "ac_compressor", "name": "AC Compressor", "value": self._ac_compressor, "unit": "bool",
              "can_id": "0x232", "description": "AC compressor running"},
@@ -1191,11 +1198,11 @@ class VehicleSimulator:
             "sensor_count": len(sensors),
             "sensors": sensors
         }
-
+    
     # -----------------------------------------------------------------------
     # TPMS sensors
     # -----------------------------------------------------------------------
-
+    
     def get_tpms_sensors(self) -> dict:
         """Get Tire Pressure Monitoring System sensors."""
         sensors = [
@@ -1207,13 +1214,13 @@ class VehicleSimulator:
              "rf_id": "TPMS-RL", "description": "Rear left tire pressure"},
             {"id": "tire_pressure_rr", "name": "Tire Pressure Rear Right", "value": round(self._tire_pressure_rr, 1), "unit": "kPa",
              "rf_id": "TPMS-RR", "description": "Rear right tire pressure"},
-            {"id": "tire_temp_fl", "name": "Tire Temperature Front Left", "value": round(self._tire_temp_fl, 1), "unit": "Â°C",
+            {"id": "tire_temp_fl", "name": "Tire Temperature Front Left", "value": round(self._tire_temp_fl, 1), "unit": "°C",
              "rf_id": "TPMS-FL", "description": "Front left tire temperature"},
-            {"id": "tire_temp_fr", "name": "Tire Temperature Front Right", "value": round(self._tire_temp_fr, 1), "unit": "Â°C",
+            {"id": "tire_temp_fr", "name": "Tire Temperature Front Right", "value": round(self._tire_temp_fr, 1), "unit": "°C",
              "rf_id": "TPMS-FR", "description": "Front right tire temperature"},
-            {"id": "tire_temp_rl", "name": "Tire Temperature Rear Left", "value": round(self._tire_temp_rl, 1), "unit": "Â°C",
+            {"id": "tire_temp_rl", "name": "Tire Temperature Rear Left", "value": round(self._tire_temp_rl, 1), "unit": "°C",
              "rf_id": "TPMS-RL", "description": "Rear left tire temperature"},
-            {"id": "tire_temp_rr", "name": "Tire Temperature Rear Right", "value": round(self._tire_temp_rr, 1), "unit": "Â°C",
+            {"id": "tire_temp_rr", "name": "Tire Temperature Rear Right", "value": round(self._tire_temp_rr, 1), "unit": "°C",
              "rf_id": "TPMS-RR", "description": "Rear right tire temperature"},
         ]
         return {
@@ -1223,11 +1230,11 @@ class VehicleSimulator:
             "sensor_count": len(sensors),
             "sensors": sensors
         }
-
+    
     # -----------------------------------------------------------------------
     # ADAS sensors
     # -----------------------------------------------------------------------
-
+    
     def get_adas_sensors(self) -> dict:
         """Get Advanced Driver Assistance Systems sensors."""
         sensors = [
@@ -1261,11 +1268,11 @@ class VehicleSimulator:
             "sensor_count": len(sensors),
             "sensors": sensors
         }
-
+    
     # -----------------------------------------------------------------------
     # All sensors combined
     # -----------------------------------------------------------------------
-
+    
     def get_all_sensors_combined(self) -> dict:
         """Get ALL sensors from all systems combined."""
         return {
@@ -1295,6 +1302,69 @@ last_update = 0.0
 _ws_broadcaster = None
 _mqtt_bridge = None
 _ts_store = None
+_modbus_reader = None
+
+
+def _read_modbus_status() -> dict:
+    """Read the local Modbus TCP register map, reusing a bounded poll cache."""
+    global _modbus_reader
+    try:
+        configuration = (
+            os.environ.get("MODBUS_HOST", "127.0.0.1"),
+            int(os.environ.get("MODBUS_PORT", "1502")),
+            int(os.environ.get("MODBUS_UNIT_ID", "1")),
+            float(os.environ.get("MODBUS_TIMEOUT", "0.5")),
+        )
+        if _modbus_reader is None or _modbus_reader.configuration != configuration:
+            _modbus_reader = ModbusTcpReader(*configuration)
+    except (TypeError, ValueError) as error:
+        return {
+            "connected": False,
+            "status": "offline",
+            "host": os.environ.get("MODBUS_HOST", "127.0.0.1"),
+            "port": os.environ.get("MODBUS_PORT", "1502"),
+            "unit_id": os.environ.get("MODBUS_UNIT_ID", "1"),
+            "function_code": 4,
+            "registers": [],
+            "reason": f"Invalid Modbus configuration: {error}",
+        }
+    return _modbus_reader.get_status()
+
+
+def _with_modbus_sensor_data(sensor_data: dict, modbus_status: Optional[dict] = None) -> dict:
+    """Apply connected Modbus readings while keeping other simulated sensors."""
+    result = dict(sensor_data)
+    status = modbus_status if modbus_status is not None else _read_modbus_status()
+    register_values = {
+        register["sensor_id"]: register
+        for register in status.get("registers", [])
+    } if status.get("connected") else {}
+
+    sensors = []
+    for sensor in result.get("sensors", []):
+        updated_sensor = dict(sensor)
+        register = register_values.get(sensor.get("id"))
+        if register:
+            updated_sensor["value"] = register["value"]
+            updated_sensor["source"] = "modbus"
+        else:
+            updated_sensor["source"] = "simulator"
+        sensors.append(updated_sensor)
+
+    result["sensors"] = sensors
+    result["data_source"] = "modbus" if register_values else "simulator"
+    return result
+
+
+def _get_all_sensors_with_modbus() -> dict:
+    return _with_modbus_sensor_data(simulator.get_all_sensors())
+
+
+def _get_all_sensors_combined_with_modbus() -> dict:
+    result = simulator.get_all_sensors_combined()
+    result["powertrain"] = _with_modbus_sensor_data(result["powertrain"])
+    result["data_source"] = result["powertrain"]["data_source"]
+    return result
 
 
 def _init_background_services() -> None:
@@ -1305,7 +1375,7 @@ def _init_background_services() -> None:
     try:
         from websocket_server import WebSocketBroadcaster
         _ws_broadcaster = WebSocketBroadcaster(
-            data_provider=simulator.get_all_sensors_combined,
+            data_provider=_get_all_sensors_combined_with_modbus,
             host="0.0.0.0",
             port=8765,
             interval=1.0,
@@ -1336,7 +1406,7 @@ def _init_background_services() -> None:
                 temp = float(param_value)
                 temp = max(16.0, min(30.0, temp))
                 simulator._target_temp = temp
-                logger.info("MQTT command: target temp set to %.1fÂ°C", temp)
+                logger.info("MQTT command: target temp set to %.1f°C", temp)
             except ValueError:
                 logger.warning("Invalid temperature value: %s", param_value)
 
@@ -1362,7 +1432,7 @@ def _init_background_services() -> None:
     try:
         from mqtt_bridge import MQTTBridge
         _mqtt_bridge = MQTTBridge(
-            data_provider=simulator.get_all_sensors_combined,
+            data_provider=_get_all_sensors_combined_with_modbus,
             command_handler=_mqtt_command_handler,
             broker_host=os.environ.get("MQTT_HOST", "localhost"),
             broker_port=int(os.environ.get("MQTT_PORT", "1883")),
@@ -1378,24 +1448,30 @@ def _init_background_services() -> None:
         logger.warning("MQTT bridge failed to start: %s", e)
 
     # --- TimescaleDB Store ---
-    try:
-        from timescale_store import TimescaleStore
-        _ts_store = TimescaleStore(
-            host=os.environ.get("DB_HOST", "localhost"),
-            port=int(os.environ.get("DB_PORT", "5432")),
-            database=os.environ.get("DB_NAME", "vehicle_telemetry"),
-            user=os.environ.get("DB_USER", "postgres"),
-            password=os.environ.get("DB_PASSWORD", "postgres"),
-        )
-        _ts_store.start()
-        logger.info("TimescaleDB store started")
-    except ImportError:
+    db_password = os.environ.get("DB_PASSWORD", "")
+    if not db_password or db_password == "CHANGE_ME":
         logger.warning(
-            "TimescaleDB not available (pip install psycopg2-binary). "
-            "Historical data will not be stored."
+            "TimescaleDB disabled: configure DB_PASSWORD to enable historical storage."
         )
-    except Exception as e:
-        logger.warning("TimescaleDB store failed to start: %s", e)
+    else:
+        try:
+            from timescale_store import TimescaleStore
+            _ts_store = TimescaleStore(
+                host=os.environ.get("DB_HOST", "localhost"),
+                port=int(os.environ.get("DB_PORT", "5432")),
+                database=os.environ.get("DB_NAME", "vehicle_sensors"),
+                user=os.environ.get("DB_USER", "vehicle_api"),
+                password=db_password,
+            )
+            _ts_store.start()
+            logger.info("TimescaleDB store started")
+        except ImportError:
+            logger.warning(
+                "TimescaleDB not available (pip install psycopg2-binary). "
+                "Historical data will not be stored."
+            )
+        except Exception as e:
+            logger.warning("TimescaleDB store failed to start: %s", e)
 
 
 def _store_sensor_readings() -> None:
@@ -1403,7 +1479,7 @@ def _store_sensor_readings() -> None:
     if _ts_store is None:
         return
     try:
-        data = simulator.get_all_sensors_combined()
+        data = _get_all_sensors_combined_with_modbus()
         # Powertrain sensors
         if "powertrain" in data and "sensors" in data["powertrain"]:
             for s in data["powertrain"]["sensors"]:
@@ -1457,7 +1533,7 @@ def _shutdown_background_services() -> None:
 
 class SensorHandler(BaseHTTPRequestHandler):
     """Handle vehicle sensor API requests."""
-
+    
     def do_GET(self):
         global last_update
 
@@ -1469,7 +1545,7 @@ class SensorHandler(BaseHTTPRequestHandler):
 
             # Store sensor readings in TimescaleDB
             _store_sensor_readings()
-
+        
         if self.path == "/api/health":
             self._json_response({
                 "status": "ok",
@@ -1479,18 +1555,22 @@ class SensorHandler(BaseHTTPRequestHandler):
                 "protocol": "OBD-II ISO 15765-4 (CAN 11b/500k)",
                 "simulator": "Vehicle OBD-II PID Simulator"
             })
-
+        
         elif self.path == "/api/sensors":
-            self._json_response(simulator.get_all_sensors())
-
+            self._json_response(_get_all_sensors_with_modbus())
+        
         elif self.path.startswith("/api/sensors/"):
             sensor_id = self.path.split("/")[-1]
-            sensor = simulator.get_sensor(sensor_id)
+            sensor_data = _get_all_sensors_with_modbus()
+            sensor = next(
+                (item for item in sensor_data["sensors"] if item["id"] == sensor_id),
+                None,
+            )
             if sensor:
                 self._json_response(sensor)
             else:
                 self._json_response({"error": f"Unknown sensor: {sensor_id}"}, 404)
-
+        
         elif self.path == "/api/can/frames":
             limit = 50
             if "?limit=" in self.path:
@@ -1499,30 +1579,33 @@ class SensorHandler(BaseHTTPRequestHandler):
                 except ValueError:
                     pass
             self._json_response(simulator.get_can_frames(limit))
-
+        
         elif self.path == "/api/obd2/pids":
             self._json_response(simulator.get_supported_pids())
-
+        
         elif self.path == "/api/dtc":
             self._json_response(simulator.get_dtc_codes())
-
+        
         elif self.path == "/api/vehicle/info":
             self._json_response(simulator.get_vehicle_info())
-
+        
         elif self.path == "/api/chassis/sensors":
             self._json_response(simulator.get_chassis_sensors())
-
+        
         elif self.path == "/api/body/sensors":
             self._json_response(simulator.get_body_sensors())
-
+        
         elif self.path == "/api/adas/sensors":
             self._json_response(simulator.get_adas_sensors())
-
+        
         elif self.path == "/api/tpms/sensors":
             self._json_response(simulator.get_tpms_sensors())
-
+        
         elif self.path == "/api/all/sensors":
-            self._json_response(simulator.get_all_sensors_combined())
+            self._json_response(_get_all_sensors_combined_with_modbus())
+
+        elif self.path == "/api/modbus/status":
+            self._json_response(_read_modbus_status())
 
         elif self.path == "/api/db/status":
             # Database health check
@@ -1560,12 +1643,13 @@ class SensorHandler(BaseHTTPRequestHandler):
                 })
 
         elif self.path == "/api/opcua/status":
-            # Check if OPC UA server is running on port 4840
-            import socket
+            # Check whether the standalone OPC UA server is listening locally.
+            opcua_host = os.environ.get("OPC_UA_HOST", "0.0.0.0")
+            opcua_port = int(os.environ.get("OPC_UA_PORT", "4840"))
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(2)
             try:
-                sock.connect(("127.0.0.1", 4840))
+                sock.connect(("127.0.0.1", opcua_port))
                 is_running = True
             except (ConnectionRefusedError, OSError, socket.timeout):
                 is_running = False
@@ -1573,14 +1657,13 @@ class SensorHandler(BaseHTTPRequestHandler):
                 sock.close()
             self._json_response({
                 "running": is_running,
-                "endpoint": "opc.tcp://0.0.0.0:4840",
+                "endpoint": f"opc.tcp://{opcua_host}:{opcua_port}",
                 "status": "active" if is_running else "stopped",
                 "backend": "asyncua (real OPC UA server)" if is_running else "not running"
             })
 
         elif self.path == "/" or self.path == "/index.html":
             # Serve the dashboard HTML file
-            import os
             web_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
             html_path = os.path.join(web_dir, "index.html")
             if os.path.isfile(html_path):
@@ -1612,8 +1695,9 @@ class SensorHandler(BaseHTTPRequestHandler):
                 "/api/db/status",
                 "/api/commands",
                 "/api/ws/status",
+                "/api/modbus/status",
             ]}, 404)
-
+    
     def _json_response(self, data, status=200):
         body = json.dumps(data, indent=2).encode("utf-8")
         self.send_response(status)
@@ -1622,7 +1706,7 @@ class SensorHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
-
+    
     def log_message(self, format, *args):
         """Suppress default logging for cleaner output."""
         pass
@@ -1640,42 +1724,42 @@ def main():
 
     server = HTTPServer(("0.0.0.0", port), SensorHandler)
     print("=" * 60)
-    print("  CAN Project â€“ Full Vehicle Sensor API")
+    print("  CAN Project – Full Vehicle Sensor API")
     print("  57 sensors across 5 vehicle systems")
     print("=" * 60)
     print(f"HTTP Server:  http://0.0.0.0:{port}")
     print(f"WebSocket:    ws://0.0.0.0:8765")
     print()
     print("Powertrain (OBD-II):")
-    print("  GET /api/sensors        â€“ All 19 powertrain sensors")
-    print("  GET /api/sensors/<id>   â€“ Single sensor with raw CAN frame")
-    print("  GET /api/obd2/pids      â€“ Supported PID list")
+    print("  GET /api/sensors        – All 19 powertrain sensors")
+    print("  GET /api/sensors/<id>   – Single sensor with raw CAN frame")
+    print("  GET /api/obd2/pids      – Supported PID list")
     print()
     print("Chassis CAN:")
-    print("  GET /api/chassis/sensors â€“ ABS/brakes + steering (13 sensors)")
+    print("  GET /api/chassis/sensors – ABS/brakes + steering (13 sensors)")
     print()
     print("Body CAN:")
-    print("  GET /api/body/sensors    â€“ Doors, lights, climate (20 sensors)")
+    print("  GET /api/body/sensors    – Doors, lights, climate (20 sensors)")
     print()
     print("TPMS RF:")
-    print("  GET /api/tpms/sensors    â€“ Tire pressure & temp (8 sensors)")
+    print("  GET /api/tpms/sensors    – Tire pressure & temp (8 sensors)")
     print()
     print("ADAS:")
-    print("  GET /api/adas/sensors    â€“ Driver assistance (11 sensors)")
+    print("  GET /api/adas/sensors    – Driver assistance (11 sensors)")
     print()
     print("Combined:")
-    print("  GET /api/all/sensors     â€“ ALL 57 sensors from all systems")
+    print("  GET /api/all/sensors     – ALL 57 sensors from all systems")
     print()
     print("Diagnostics:")
-    print("  GET /api/can/frames      â€“ Live CAN bus frame stream")
-    print("  GET /api/dtc             â€“ Diagnostic Trouble Codes")
-    print("  GET /api/vehicle/info    â€“ Vehicle identification")
-    print("  GET /api/health          â€“ API health check")
+    print("  GET /api/can/frames      – Live CAN bus frame stream")
+    print("  GET /api/dtc             – Diagnostic Trouble Codes")
+    print("  GET /api/vehicle/info    – Vehicle identification")
+    print("  GET /api/health          – API health check")
     print()
     print("New Endpoints:")
-    print("  GET /api/db/status       â€“ TimescaleDB health check")
-    print("  GET /api/commands        â€“ Available MQTT commands")
-    print("  GET /api/ws/status       â€“ WebSocket server status")
+    print("  GET /api/db/status       – TimescaleDB health check")
+    print("  GET /api/commands        – Available MQTT commands")
+    print("  GET /api/ws/status       – WebSocket server status")
     print()
     print("Protocols: OBD-II ISO 15765-4, J1939, CANopen")
     print("Simulation: Realistic driving cycle with warmup patterns")

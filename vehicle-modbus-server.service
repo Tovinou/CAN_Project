@@ -1,0 +1,17 @@
+[Unit]
+Description=Vehicle Command Center Modbus TCP Demo Server
+After=network.target
+
+[Service]
+Type=simple
+User=radxa
+Group=radxa
+WorkingDirectory=/home/radxa/vehicle-command-center
+ExecStart=/home/radxa/vehicle-command-center/CANProject --modbus-server 127.0.0.1 1502
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

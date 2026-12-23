@@ -1,0 +1,19 @@
+[Unit]
+Description=Vehicle Command Center OPC UA Server
+After=network-online.target vehicle-sensor-api.service
+Wants=network-online.target vehicle-sensor-api.service
+
+[Service]
+Type=simple
+User=vehicle-api
+Group=vehicle-api
+WorkingDirectory=/opt/vehicle-command-center
+EnvironmentFile=/opt/vehicle-command-center/.env
+ExecStart=/opt/vehicle-command-center/.venv/bin/python3 /opt/vehicle-command-center/api/opcua_server.py
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

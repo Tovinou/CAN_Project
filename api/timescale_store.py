@@ -10,13 +10,15 @@ Uses the `psycopg2` library with a background writer thread for non-blocking
 operation. Gracefully handles database unavailability with retry logic.
 
 Usage:
+    import os
+
     from timescale_store import TimescaleStore
 
     store = TimescaleStore(
         host="localhost",
-        database="vehicle_telemetry",
-        user="postgres",
-        password="postgres"
+        database="vehicle_sensors",
+        user="vehicle_api",
+        password=os.environ["DB_PASSWORD"]
     )
     store.start()  # runs in a background thread
     store.add_reading("speed", 90.5, "km/h", "powertrain")
@@ -112,9 +114,9 @@ class TimescaleStore:
         self,
         host: str = "localhost",
         port: int = 5432,
-        database: str = "vehicle_telemetry",
-        user: str = "postgres",
-        password: str = "postgres",
+        database: str = "vehicle_sensors",
+        user: str = "vehicle_api",
+        password: str = "",
         batch_size: int = 100,
         flush_interval: float = 5.0,
         retention_days: int = 30,
@@ -126,9 +128,9 @@ class TimescaleStore:
         Args:
             host: PostgreSQL host (default localhost).
             port: PostgreSQL port (default 5432).
-            database: Database name (default vehicle_telemetry).
-            user: Database user (default postgres).
-            password: Database password (default postgres).
+            database: Database name (default vehicle_sensors).
+            user: Database role (default vehicle_api).
+            password: Database password; configure it outside source control.
             batch_size: Number of rows per batch insert (default 100).
             flush_interval: Seconds between forced flushes (default 5.0).
             retention_days: Data retention period in days (default 30).

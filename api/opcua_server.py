@@ -13,11 +13,12 @@ every second to keep OPC UA nodes up to date.
 
 Usage:
     python api/opcua_server.py          # Standalone on opc.tcp://0.0.0.0:4840
-    # Or started automatically by sensor_api.py
+    # Or use vehicle-opcua-server.service on the Raspberry Pi
 """
 
 import asyncio
 import logging
+import os
 import time
 from datetime import datetime, timezone
 
@@ -34,7 +35,8 @@ logger = logging.getLogger("opcua_server")
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-OPC_UA_PORT = 4840
+OPC_UA_HOST = os.environ.get("OPC_UA_HOST", "0.0.0.0")
+OPC_UA_PORT = int(os.environ.get("OPC_UA_PORT", "4840"))
 SENSOR_API_URL = "http://127.0.0.1:8080/api/all/sensors"
 POLL_INTERVAL = 1.0  # seconds
 
@@ -128,9 +130,9 @@ SENSOR_DEFINITIONS = {
 class OpcUaSensorServer:
     """OPC UA server that mirrors the Sensor API data."""
 
-    def __init__(self):
+    def __init__(self, host=OPC_UA_HOST, port=OPC_UA_PORT):
         self.server = Server()
-        self.uri = f"opc.tcp://0.0.0.0:{OPC_UA_PORT}"
+        self.uri = f"opc.tcp://{host}:{port}"
         self._nodes = {}  # sensor_id -> node
         self._bool_sensors = set()  # sensor_ids that expect boolean values
         self._running = False
@@ -167,7 +169,7 @@ class OpcUaSensorServer:
                     default,
                     varianttype=data_type,
                 )
-                await node.set_writable()
+                await node.set_read_only()
 
                 self._nodes[sensor_id] = node
                 if data_type == ua.VariantType.Boolean:

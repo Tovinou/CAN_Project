@@ -3,7 +3,7 @@
  * Sensors via HTTP API or local physics simulation
  */
 
-const API_URL = "http://127.0.0.1:8080/api/sensors";
+const API_URL = "/api/sensors";
 const TAU = Math.PI * 2;
 
 // ---------- Simulation state ----------
@@ -158,12 +158,21 @@ async function fetchSensors() {
       clearTimeout(timer);
       if (res.ok) {
         const d = await res.json();
-        Sim.speed = d.speed;
-        Sim.temp = d.engineTemp;
-        Sim.fuel = d.fuel;
-        Sim.batt = d.battery;
-        document.getElementById("api-src").textContent = "HTTP API :8080";
-        document.getElementById("api-lat").textContent = Math.round(performance.now() - t0) + " ms";
+        const sensors = Array.isArray(d.sensors)
+          ? Object.fromEntries(d.sensors.map(sensor => [sensor.id, sensor]))
+          : d.sensors || d;
+        Sim.speed = sensors.speed?.value ?? d.speed ?? Sim.speed;
+        Sim.rpm = sensors.rpm?.value ?? d.rpm ?? Sim.rpm;
+        Sim.temp = sensors.engine_temp?.value ?? d.engineTemp ?? Sim.temp;
+        Sim.fuel = sensors.fuel_level?.value ?? d.fuel ?? Sim.fuel;
+        Sim.batt = sensors.battery_voltage?.value ?? d.battery ?? Sim.batt;
+        Sim.throttle = sensors.throttle?.value ?? Sim.throttle;
+        Sim.oil = sensors.oil_pressure?.value ?? Sim.oil;
+        Sim.gear = d.gear ?? Sim.gear;
+        const source = document.getElementById("api-src");
+        if (source) source.textContent = d.data_source === "modbus" ? "Modbus TCP" : "HTTP API :8080";
+        const latency = document.getElementById("api-lat");
+        if (latency) latency.textContent = Math.round(performance.now() - t0) + " ms";
         return;
       }
     } catch (_) {
